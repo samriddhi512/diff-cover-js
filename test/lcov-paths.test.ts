@@ -34,7 +34,10 @@ function lcovOf (...records: LcovFileCoverage[]): Map<string, LcovFileCoverage> 
 let root: string;
 let outside: string;
 let app: string;
-/** `app` with symlinks resolved, which is the form findLcovRoot() returns. */
+/**
+ * `app` in the canonical form findLcovRoot() returns: symlinks resolved and, on Windows, 8.3 short
+ * names expanded (os.tmpdir() there is "C:\\Users\\RUNNER~1\\..." on CI runners).
+ */
 let realApp: string;
 
 beforeAll(() => {
@@ -53,7 +56,7 @@ beforeAll(() => {
   touch(path.join(root, 'artifacts', 'lcov.info'));
   touch(path.join(outside, 'lcov.info'));
   touch(path.join(outside, 'src', 'only-outside.ts'));
-  realApp = fs.realpathSync(app);
+  realApp = fs.realpathSync.native(app);
 });
 
 afterAll(() => {

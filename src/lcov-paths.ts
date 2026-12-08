@@ -11,10 +11,15 @@ function isFile (p: string): boolean {
   }
 }
 
-/** Resolve symlinks so that directories can be compared. Returns the input if it can't be resolved. */
+/**
+ * Canonical form of a path, so that one directory spelled two ways compares equal: symlinks are
+ * resolved and, on Windows, 8.3 short names are expanded ("C:\\Users\\RUNNER~1" becomes
+ * "C:\\Users\\runneradmin"). git reports the repo root in this form. The plain fs.realpathSync
+ * does not expand short names. Returns the input if it can't be resolved.
+ */
 function realPath (p: string): string {
   try {
-    return fs.realpathSync(p);
+    return fs.realpathSync.native(p);
   } catch {
     return p;
   }
