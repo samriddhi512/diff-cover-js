@@ -19,7 +19,7 @@
   "@type": "TechArticle",
   "headline": "Vitest diff coverage: coverage on changed lines only",
   "url": "https://samriddhi512.github.io/diff-cover-js/vitest/",
-  "dateModified": "2026-11-20",
+  "dateModified": "2026-12-08",
   "author": { "@type": "Person", "name": "Samriddhi", "url": "https://github.com/samriddhi512" },
   "about": { "@id": "https://samriddhi512.github.io/diff-cover-js/#software" }
 }
@@ -94,8 +94,13 @@ export default defineConfig({
     <p>Both Vitest providers include branch data in the lcov report. diff-cover-js reports branch coverage on the changed lines as a separate figure and lists the lines with untaken branches. <code>--fail-under</code> applies to line coverage only.</p>
 
     <h2 id="workspaces">Monorepos and Vitest projects</h2>
-    <p>diff-cover-js matches the <code>SF:</code> paths in lcov to the paths in the git diff, which are relative to the repository root. Absolute <code>SF:</code> paths are converted to repository-relative ones; relative paths are read as already relative to the repository root.</p>
-    <p>That matters in a monorepo: when you run Vitest inside <code>packages/web</code>, it writes <code>SF:src/foo.ts</code>, but the diff calls the file <code>packages/web/src/foo.ts</code>. The paths don't match, and changed files with no matching coverage data are <strong>left out of the total</strong>, so the result can look better than it is. Two setups that work:</p>
+    <p>Vitest writes the <code>SF:</code> paths in lcov relative to the directory it ran in, while the git diff names files from the repository root. When you run Vitest inside <code>packages/web</code>, it writes <code>SF:src/foo.ts</code>, but the diff calls the file <code>packages/web/src/foo.ts</code>.</p>
+    <p>From version 0.4.0, diff-cover-js finds the directory the lcov paths start from by checking where the files exist on disk: the folder of the lcov file and each folder above it up to the repository root, then the current directory, then the repository root. Both of these work with no extra flag:</p>
+<pre><code>cd packages/web &amp;&amp; npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main
+npx diff-cover-js --lcov packages/web/coverage/lcov.info --compare-branch origin/main</code></pre>
+    <p>If the lcov file is somewhere else, for example a downloaded CI artifact, name the directory with <code>--lcov-root packages/web</code>. Absolute <code>SF:</code> paths are converted to repository-relative ones, as before.</p>
+    <p>Up to 0.3.1, relative paths were always read from the repository root. Inside a package the paths didn't match, the changed files were <strong>left out of the total</strong>, and the result was 100%. After upgrading, such a setup reports the real figure, so a <code>--fail-under</code> check that used to pass can fail.</p>
+    <p>Each run reads one lcov file, and all its relative paths must start from the same directory. To check every package in one run, use one of the two setups below.</p>
     <h3>Run Vitest once from the repository root</h3>
     <p>List your packages under <code>test.projects</code> in a root config. Vitest then writes one lcov report with paths relative to the root:</p>
 <pre><code>// vitest.config.ts at the repository root
@@ -121,7 +126,7 @@ done
 npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main</code></pre>
     <p>Blocks for the same file are merged by adding hit counts, so a file covered by several packages' tests is handled correctly.</p>
     <h3>Catch missing files with <code>--strict</code></h3>
-    <p><code>--strict</code> counts every changed file that isn't in the lcov report as uncovered, so a path mismatch shows up as 0% instead of disappearing. It applies to <em>all</em> changed files, including <code>package.json</code>, lockfiles and config files, so exclude those:</p>
+    <p>If none of the paths in the lcov file exists in the checkout (paths from another machine or container, or a wrong <code>--lcov-root</code>), diff-cover-js prints a warning. <code>--strict</code> goes further: it counts every changed file that isn't in the lcov report as uncovered, so a file your coverage leaves out shows up as 0% instead of disappearing. It applies to <em>all</em> changed files, including <code>package.json</code>, lockfiles and config files, so exclude those:</p>
 <pre><code>npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --strict \
   --exclude '**/*.json' '**/*.config.*'</code></pre>
 

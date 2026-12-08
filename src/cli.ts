@@ -8,6 +8,8 @@ import { calculateDiffCoverage } from './calculator';
 import { printReport } from './reporter';
 import { parseFormatOption, writeFormats } from './report-generator';
 import { loadConfig, DiffCoverConfig } from './config';
+import { resolveLcovPaths, anyLcovPathExists } from './lcov-paths';
+import { findRepoRoot } from './path-utils';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { version } = require('../package.json') as { version: string };
@@ -26,6 +28,7 @@ program
   // Manual validation after config merge replaces Commander's built-in enforcement.
   .option('--lcov <path>', 'Path to lcov.info coverage file')
   .option('--compare-branch <ref>', 'Git branch or ref to compare against (e.g. origin/main, FETCH_HEAD)')
+  .option('--lcov-root <dir>', 'Directory that relative paths in the lcov file start from (auto-detected if omitted)')
 
   // No defaults here — defaults would silently shadow config-file values.
   // Defaults are applied after config merge below.
@@ -69,6 +72,7 @@ program
     // passed and leaves undefined when absent — so cliOptions.quiet === true
     // is a reliable "was this flag passed?" check, no argv.includes() needed.
     const lcovPath      = cliOptions.lcov          ?? fileConfig.lcov;
+    const lcovRoot      = cliOptions.lcovRoot      ?? fileConfig.lcovRoot;
     const compareRef    = cliOptions.compareBranch  ?? fileConfig.compareBranch;
     const failUnder     = parseFloat(String(cliOptions.failUnder  ?? fileConfig.failUnder  ?? 0));
     if (isNaN(failUnder)) {
@@ -113,13 +117,24 @@ program
 
     // ── Parse lcov ────────────────────────────────────────────────────────
     const resolvedLcov = path.resolve(lcovPath);
-    let lcovData;
+    let rawLcov;
     try {
-      lcovData = parseLcov(resolvedLcov);
+      rawLcov = parseLcov(resolvedLcov);
     } catch (err: unknown) {
       console.error(`❌ Could not read lcov file at ${resolvedLcov}: ${err instanceof Error ? err.message : String(err)}`);
       process.exit(1);
     }
+
+    // ── Make relative lcov paths repo-relative ─────────────────────────────
+    // Istanbul (Jest, Vitest, nyc, c8) writes SF: paths relative to the directory the tests ran
+    // in. In a monorepo package or a project in a subfolder that is not the repo root, and read
+    // as repo-relative no lcov entry would match a changed file. Without --lcov-root the
+    // directory is detected from where the files exist on disk.
+    if (lcovRoot && !(fs.existsSync(lcovRoot) && fs.statSync(lcovRoot).isDirectory())) {
+      console.error(`❌ --lcov-root is not a directory: ${path.resolve(lcovRoot)}`);
+      process.exit(1);
+    }
+    const lcovData = resolveLcovPaths(rawLcov, resolvedLcov, { lcovRoot: lcovRoot || undefined });
 
     // ── Calculate ──────────────────────────────────────────────────────────
     const result = calculateDiffCoverage(diffs, lcovData, { strict, exclude: extraExcludes, noDefaultExcludes });
@@ -129,6 +144,25 @@ program
       printReport(result);
     } else {
       console.log(`Diff coverage: ${result.overallPercent}%`);
+    }
+
+    // ── Warn when the lcov paths cannot be matched to this checkout ───────
+    // A changed file exists on disk, so it can only match an lcov path that exists on disk too.
+    // If none does, every changed file is "missing from coverage" whatever its real coverage
+    // is, and without --strict the result is 100%. Written to stderr so --quiet still shows it.
+    if (
+      result.missingFromLcov.length > 0 &&
+      lcovData.size > 0 &&
+      !anyLcovPathExists(lcovData.keys(), findRepoRoot())
+    ) {
+      // Show a path as it is written in the lcov file, which is what the user can look up.
+      const example = rawLcov.keys().next().value;
+      console.error(
+        `⚠  None of the ${rawLcov.size} file paths in ${lcovPath} exist in this checkout (e.g. "${example}"), ` +
+        'so no changed file could be matched to coverage data and the result above is not meaningful.\n' +
+        '   If the paths are relative to another directory, pass --lcov-root <dir>. ' +
+        'If they are absolute paths from another machine or container, generate the lcov file in this checkout.'
+      );
     }
 
     // ── Write file reports (pass failUnder so HTML colours match threshold) ─

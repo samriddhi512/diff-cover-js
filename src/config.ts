@@ -3,6 +3,8 @@ import path from 'path';
 
 export interface DiffCoverConfig {
   lcov?: string;
+  /** Directory that relative paths in the lcov file start from (same as --lcov-root) */
+  lcovRoot?: string;
   compareBranch?: string;
   failUnder?: number;
   exclude?: string[];

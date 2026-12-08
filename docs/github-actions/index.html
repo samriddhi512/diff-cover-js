@@ -19,7 +19,7 @@
   "@type": "TechArticle",
   "headline": "Enforce coverage on changed lines in GitHub Actions pull requests",
   "url": "https://samriddhi512.github.io/diff-cover-js/github-actions/",
-  "dateModified": "2026-11-20",
+  "dateModified": "2026-12-08",
   "author": { "@type": "Person", "name": "Samriddhi", "url": "https://github.com/samriddhi512" },
   "about": { "@id": "https://samriddhi512.github.io/diff-cover-js/#software" }
 }
@@ -136,7 +136,7 @@ jobs:
     <h3>"No merge base found between … and HEAD"</h3>
     <p>The checkout is shallow, so the common ancestor of your branch and the base branch wasn't fetched. Set <code>fetch-depth: 0</code> on <code>actions/checkout</code>, or run <code>git fetch --unshallow</code> before diff-cover-js.</p>
     <h3>Coverage looks too high, or a changed file is missing</h3>
-    <p>Changed files with no entry in <code>lcov.info</code> are left out of the total. Check that your test runner's coverage includes the file (for example Jest's <code>collectCoverageFrom</code> or Vitest's <code>coverage.include</code>) and that its <code>SF:</code> path matches the path in the repository; in a monorepo, see <a href="/diff-cover-js/vitest/#workspaces">monorepos</a>. To count such files as uncovered instead, add <code>--strict</code>. It applies to every changed file, including JSON and config files, so pair it with <code>--exclude '**/*.json' '**/*.config.*'</code>.</p>
+    <p>Changed files with no entry in <code>lcov.info</code> are left out of the total. Check that your test runner's coverage includes the file (for example Jest's <code>collectCoverageFrom</code> or Vitest's <code>coverage.include</code>) and that its <code>SF:</code> path matches the path in the repository. From 0.4.0, lcov paths relative to a package folder are detected automatically, and a warning is printed when none of the lcov paths exists in the checkout; see <a href="/diff-cover-js/vitest/#workspaces">monorepos</a>. To count such files as uncovered instead, add <code>--strict</code>. It applies to every changed file, including JSON and config files, so pair it with <code>--exclude '**/*.json' '**/*.config.*'</code>.</p>
     <h3>Generated files are counted</h3>
     <p>By default staged and unstaged changes count too. If a CI step rewrites tracked files before diff-cover-js runs (code generation, version stamping), exclude them with <code>--exclude 'src/generated/**'</code> or pass <code>--ignore-staged --ignore-unstaged</code> to count committed changes only.</p>
 

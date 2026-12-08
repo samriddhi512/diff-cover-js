@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+### Fixed
+
+- **Monorepo packages and projects in a subfolder reported 100% whatever the real coverage was.** Jest, Vitest, nyc and c8 write lcov `SF:` paths relative to the directory the tests ran in (`src/foo.ts`), while git names files from the repo root (`packages/app/src/foo.ts`). Relative lcov paths were always read from the repo root, so when tests ran inside a package no changed file matched: every file was listed as "not collected", the result was 100% and `--fail-under` passed. diff-cover-js now finds the directory the lcov paths start from by checking where the files exist on disk: the lcov file's folder and each folder above it up to the repo root, then the current directory, then the repo root. If your CI ran in such a setup, it now reports the real figure, so a `--fail-under` check that used to pass can fail. Output is unchanged when the lcov paths are relative to the repo root or absolute.
+
+### Added
+
+- `--lcov-root <dir>` flag and `lcovRoot` config key, to set the directory that relative lcov paths start from when it can't be detected (for example an lcov file downloaded as a CI artifact).
+- A warning on stderr, also with `--quiet`, when none of the paths in the lcov file exists on disk (paths from another machine or container, or a wrong `--lcov-root`). The exit code doesn't change.
+- `resolveLcovPaths(lcov, lcovPath, options?)` export, for the same detection in library use: `resolveLcovPaths(parseLcov(path), path)` returns the lcov data with repo-relative paths, or its input when nothing needs to change. `options.lcovRoot` sets the directory explicitly. `parseLcov()` and `calculateDiffCoverage()` are unchanged: called without it, they read relative lcov paths from the repo root as before.
+
 ### Changed
 
 - The npm "Homepage" link now points to the documentation site, https://samriddhi512.github.io/diff-cover-js/, which has guides for Jest, Vitest and GitHub Actions.
@@ -70,7 +82,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Console, HTML, JSON and Markdown reports (`--format`).
 - `.diff-cover-js.json` config file.
 
-[Unreleased]: https://github.com/samriddhi512/diff-cover-js/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/samriddhi512/diff-cover-js/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/samriddhi512/diff-cover-js/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/samriddhi512/diff-cover-js/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/samriddhi512/diff-cover-js/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/samriddhi512/diff-cover-js/compare/v0.1.0...v0.2.0

@@ -3,6 +3,7 @@ export { parseLcov, mergeLcovCoverage } from './lcov-parser';
 export { calculateDiffCoverage, DEFAULT_EXCLUDES } from './calculator';
 export { printReport } from './reporter';
 export { normalizePath, toRepoRelativePath, findRepoRoot, clearRepoRootCache } from './path-utils';
+export { resolveLcovPaths } from './lcov-paths';
 export {
   generateJsonReport,
   generateMarkdownReport,
@@ -19,3 +20,4 @@ export type { LcovFileCoverage, LineBranches } from './lcov-parser';
 export type { FileStats, DiffCoverageResult, CalculatorOptions } from './calculator';
 export type { ReportDict, SrcStats } from './report-generator';
 export type { DiffCoverConfig } from './config';
+export type { ResolveLcovPathsOptions } from './lcov-paths';

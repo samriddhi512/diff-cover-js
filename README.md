@@ -16,7 +16,7 @@ Guides and docs: **[samriddhi512.github.io/diff-cover-js](https://samriddhi512.g
 - [Installation](#installation) · [Requirements](#requirements)
 - [Usage](#usage): [HTML + JSON reports](#generate-html--json-reports), [config file](#use-a-config-file-instead-of-flags), [library](#use-it-as-a-library)
 - [CLI flags](#cli-flags) · [Default excluded patterns](#default-excluded-patterns)
-- [Jest setup](#jest-setup) · [Vitest setup](#vitest-setup) · [GitHub Actions](#use-in-github-actions)
+- [Jest setup](#jest-setup) · [Vitest setup](#vitest-setup) · [GitHub Actions](#use-in-github-actions) · [Monorepos and subfolders](#monorepos-and-subfolders)
 - [How it works](#how-it-works) · [Uncommitted changes](#uncommitted-changes)
 - [Output formats](#output-formats) · [Branch coverage](#branch-coverage)
 - [Differences from Python diff-cover](#differences-from-python-diff-cover)
@@ -92,14 +92,17 @@ diff-cover-js
 ### Use it as a library
 
 ```ts
-import { getGitDiff, parseLcov, calculateDiffCoverage } from 'diff-cover-js';
+import { getGitDiff, parseLcov, resolveLcovPaths, calculateDiffCoverage } from 'diff-cover-js';
 
 const diffs = getGitDiff('origin/main', '...', {
   ignoreStaged: false,      // optional, same as --ignore-staged
   ignoreUnstaged: false,    // optional, same as --ignore-unstaged
   includeUntracked: false,  // optional, same as --include-untracked
 });
-const result = calculateDiffCoverage(diffs, parseLcov('coverage/lcov.info'));
+// resolveLcovPaths makes the lcov paths repo-relative when the tests ran in a monorepo
+// package or a subfolder (see "Monorepos and subfolders"). Otherwise it returns its input.
+const lcov = resolveLcovPaths(parseLcov('coverage/lcov.info'), 'coverage/lcov.info');
+const result = calculateDiffCoverage(diffs, lcov);
 console.log(result.overallPercent);        // line coverage on changed lines
 console.log(result.overallBranchPercent);  // branch coverage on changed lines, null if none
 ```
@@ -110,6 +113,8 @@ In `--strict` mode the source of a file missing from coverage is read from the w
 calculateDiffCoverage(diffs, lcov, { strict: true, readSource: (file) => myReadFile(file) });
 ```
 
+`resolveLcovPaths(lcov, lcovPath, { lcovRoot })` takes the directory explicitly instead of detecting it, like `--lcov-root`. It returns a new map and doesn't modify the one passed in. `parseLcov()` and `calculateDiffCoverage()` on their own read relative lcov paths from the repo root, as before.
+
 `mergeLcovCoverage(into, from)` is also exported for combining coverage records for the same file.
 
 ## CLI flags
@@ -118,6 +123,7 @@ calculateDiffCoverage(diffs, lcov, { strict: true, readSource: (file) => myReadF
 |------|---------|-------------|
 | `--lcov <path>` | — | Path to `lcov.info` coverage file |
 | `--compare-branch <ref>` | — | Git branch or ref to compare against (e.g. `origin/main`, `FETCH_HEAD`) |
+| `--lcov-root <dir>` | auto | Directory that relative paths in the lcov file start from. Detected automatically; see [Monorepos and subfolders](#monorepos-and-subfolders) |
 | `--fail-under <percent>` | `0` | Exit code 1 if diff coverage is below this |
 | `--format <formats>` | — | Output formats: `html`, `json`, `markdown` — with optional paths |
 | `--exclude <globs...>` | — | Additional glob patterns to exclude on top of the built-in defaults |
@@ -189,6 +195,25 @@ Then run `npx vitest run --coverage`. Istanbul/nyc (`--reporter=lcov`) and c8 (`
 ```
 
 The step fails (exit code 1) when coverage on changed lines is below 80%.
+
+## Monorepos and subfolders
+
+Jest, Vitest, nyc and c8 write the file paths in `lcov.info` relative to the directory the tests ran in. In a monorepo package, or a project kept in a subfolder such as `frontend/`, the lcov file says `src/foo.ts` while git calls the file `packages/app/src/foo.ts`.
+
+diff-cover-js finds the directory the lcov paths start from by checking where the files exist on disk. It tries the folder of the lcov file and each folder above it up to the repo root, then the current directory, then the repo root, and uses the one where the most files are found. Both of these work:
+
+```bash
+cd packages/app && npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main
+npx diff-cover-js --lcov packages/app/coverage/lcov.info --compare-branch origin/main
+```
+
+If the lcov file is somewhere else (for example a downloaded CI artifact) and you run from the repo root, say where its paths start from with `--lcov-root packages/app`, or `"lcovRoot": "packages/app"` in the config file.
+
+- All relative paths in one lcov file must start from the same directory. An lcov file concatenated from several packages, each with its own relative paths, is not supported: run diff-cover-js once per package, or generate the coverage from the repo root.
+- Absolute paths in the lcov file are not affected.
+- If none of the paths in the lcov file exists on disk (paths from another machine or container, or a wrong `--lcov-root`), a warning is printed to stderr, also with `--quiet`. The exit code doesn't change.
+
+> **Changed in 0.4.0:** up to 0.3.1, relative lcov paths were always read from the repo root. In the setups above no changed file matched, so every file was listed as "not collected" and the result was 100%. If your CI ran that way, it now reports the real figure, and a `--fail-under` check that used to pass can fail.
 
 ## How it works
 
