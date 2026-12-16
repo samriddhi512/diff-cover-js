@@ -167,6 +167,17 @@ export function resolveLcovPaths (
   return result;
 }
 
+/**
+ * Where `dir` is, seen from the repo root, with / separators: "" for the repo root itself,
+ * "packages/app" for a package directory, and undefined when `dir` is outside the repo. Both
+ * sides are compared in canonical form, like the lcov root.
+ */
+export function repoRelativeDir (dir: string, repoRoot: string = findRepoRoot()): string | undefined {
+  const root = realPath(repoRoot);
+  const target = realPath(dir);
+  return isInside(root, target) ? toPosix(path.relative(root, target)) : undefined;
+}
+
 /** Whether at least one lcov SF: path is a file on disk, with relative paths taken from `baseDir`. */
 export function anyLcovPathExists (sfPaths: Iterable<string>, baseDir: string): boolean {
   for (const sfPath of sfPaths) {

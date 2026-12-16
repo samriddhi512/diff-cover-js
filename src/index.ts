@@ -1,6 +1,6 @@
 export { getGitDiff } from './git-diff';
 export { parseLcov, mergeLcovCoverage } from './lcov-parser';
-export { calculateDiffCoverage, DEFAULT_EXCLUDES } from './calculator';
+export { calculateDiffCoverage, DEFAULT_EXCLUDES, SOURCE_EXTENSIONS } from './calculator';
 export { printReport } from './reporter';
 export { normalizePath, toRepoRelativePath, findRepoRoot, clearRepoRootCache } from './path-utils';
 export { resolveLcovPaths } from './lcov-paths';

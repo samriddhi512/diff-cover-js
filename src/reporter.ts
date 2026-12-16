@@ -57,7 +57,7 @@ export function printReport (result: DiffCoverageResult): void {
   // Only list files that are genuinely missing (not already shown above via --strict)
   const missingToShow = result.missingFromLcov.filter(f => !shownAsStrict.has(f));
   if (missingToShow.length > 0) {
-    console.log('  ℹ  Changed files not collected for coverage (pass --strict to fail on these):');
+    console.log('  ⚠  Changed source files with no coverage data, not counted in the total (pass --strict to count them):');
     for (const f of missingToShow) {
       console.log(`       ${f}`);
     }

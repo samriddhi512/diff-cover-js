@@ -97,6 +97,12 @@ describe('CLI in a monorepo package', () => {
       'module.exports = { add, sub, mul };',
       '',
     ].join('\n'));
+    // Files that aren't source code, which no lcov report covers.
+    touch(path.join(repo, 'README.md'), '# repo\n\nHow to use it.\n');
+    touch(path.join(pkg, 'package.json'), '{\n  "name": "app"\n}\n');
+    touch(path.join(pkg, 'vite.config.js'), 'module.exports = {};\n');
+    // Source with an extension that isn't a default source extension, and that no lcov file here covers.
+    touch(path.join(pkg, 'src', 'Page.astro'), '---\nconst title = "Home";\n---\n<h1>{title}</h1>\n');
     git('add', '-A');
     git('commit', '-q', '-m', 'feature');
 
@@ -106,6 +112,7 @@ describe('CLI in a monorepo package', () => {
     touch(path.join(repo, 'artifacts', 'app.info'), lcovFor('src/math.js'));
     touch(path.join(repo, 'artifacts', 'elsewhere.info'), lcovFor(path.join(tmpRoot, 'other-checkout', 'src', 'math.js')));
     touch(path.join(pkg, 'coverage', 'other-only.info'), 'TN:\nSF:src/other.js\nDA:1,1\nend_of_record\n');
+    touch(path.join(pkg, 'coverage', 'empty.info'), '');
   });
 
   afterAll(() => {
@@ -150,6 +157,8 @@ describe('CLI in a monorepo package', () => {
     expect(run.stderr).toContain('None of the 1 file paths in artifacts/app.info exist in this checkout');
     expect(run.stderr).toContain('"src/math.js"');
     expect(run.stderr).toContain('--lcov-root');
+    // Only the warning about the cause, not also the one about files no test imports.
+    expect(run.stderr).not.toContain('no coverage data');
     expect(run.status).toBe(0);
   });
 
@@ -159,12 +168,160 @@ describe('CLI in a monorepo package', () => {
     expect(run.stderr).toContain('None of the 1 file paths in artifacts/elsewhere.info exist in this checkout');
   });
 
-  it('does not warn when the lcov paths exist but the changed file is simply not in the lcov file', () => {
+  it('warns about a changed source file that the lcov file has no data for, without the path warning', () => {
     const run = runCli(pkg, '--lcov', 'coverage/other-only.info', '--compare-branch', 'main');
-    expect(run.stdout).toContain('Changed files not collected for coverage');
+    expect(run.stdout).toContain('Changed source files with no coverage data, not counted in the total');
     expect(run.stdout).toContain('Overall diff coverage: 100%');
-    expect(run.stderr).toBe('');
+    expect(run.stderr).toContain(
+      '1 changed source file has no coverage data, so the diff coverage above leaves it out: packages/app/src/math.js'
+    );
+    expect(run.stderr).toContain('collectCoverageFrom (Jest) or coverage.include (Vitest)');
+    expect(run.stderr).not.toContain('exist in this checkout');
+    // Docs and config files are not listed: there is nothing in them to cover.
+    expect(run.stdout + run.stderr).not.toMatch(/README|package\.json|vite\.config/);
     expect(run.status).toBe(0);
+  });
+
+  it('shows that warning with --quiet too', () => {
+    const run = runCli(pkg, '--lcov', 'coverage/other-only.info', '--compare-branch', 'main', '-q');
+    expect(run.stdout).toBe('Diff coverage: 100%\n');
+    expect(run.stderr).toContain('leaves it out: packages/app/src/math.js');
+  });
+
+  it('does not show that warning with --strict, which counts the file as uncovered', () => {
+    const run = runCli(pkg, '--lcov', 'coverage/other-only.info', '--compare-branch', 'main', '--strict', '-q');
+    expect(run.stdout).toContain('Diff coverage: 0%');
+    expect(run.stderr).toBe('');
+  });
+
+  it('does not count changed docs, JSON and config files with --strict', () => {
+    // README.md, packages/app/package.json and packages/app/vite.config.js changed too.
+    const run = runCli(pkg, '--lcov', 'coverage/lcov.info', '--compare-branch', 'main', '--strict');
+    expect(run.stdout).toContain('Overall diff coverage: 40%');
+    expect(run.stdout).not.toMatch(/README|package\.json|vite\.config/);
+    expect(run.stderr).toBe('');
+  });
+
+  it('--include checks only the matching changed files', () => {
+    const app = runCli(repo, '--lcov', 'coverage/lcov.info', '--compare-branch', 'main', '--include', 'packages/app/**', '-q');
+    expect(app.stdout).toContain('Diff coverage: 40%');
+    expect(app.stderr).toBe('');
+    // This lcov file only covers packages/app, so nothing in packages/other can be measured.
+    const none = runCli(repo, '--lcov', 'coverage/lcov.info', '--compare-branch', 'main', '--include', 'packages/other/**', '-q');
+    expect(none.stdout).toContain('Diff coverage: 100%');
+    expect(none.stderr).toContain(
+      "None of the 1 file paths in coverage/lcov.info match the include patterns 'packages/other/**', " +
+      'so the result above uses no coverage data.'
+    );
+    expect(none.stderr).toContain("e.g. --include 'packages/app/**'");
+    expect(none.stderr).not.toContain('did you mean');
+    expect(none.status).toBe(0);
+  });
+
+  it('--include from a package directory warns about patterns not written from the repo root', () => {
+    const run = runCli(pkg, '--lcov', 'coverage/lcov.info', '--compare-branch', 'main', '--include', 'src/**', './lib/**', '--fail-under', '80', '-q');
+    // Nothing is checked, so the threshold passes: the warning is the only sign.
+    expect(run.stdout).toContain('Diff coverage: 100%');
+    expect(run.stderr).toContain("match the include patterns 'src/**' './lib/**'");
+    expect(run.stderr).toContain("did you mean --include 'packages/app/src/**' 'packages/app/lib/**'?");
+    expect(run.status).toBe(0);
+    const fromRoot = runCli(pkg, '--lcov', 'coverage/lcov.info', '--compare-branch', 'main', '--include', 'packages/app/**', '-q');
+    expect(fromRoot.stdout).toContain('Diff coverage: 40%');
+    expect(fromRoot.stderr).toBe('');
+  });
+
+  it('--include expands {a,b} alternatives', () => {
+    const run = runCli(repo, '--lcov', 'coverage/lcov.info', '--compare-branch', 'main', '--include', 'packages/app/src/**/*.{js,jsx,ts,tsx}', '--fail-under', '80', '-q');
+    expect(run.stdout).toContain('Diff coverage: 40%');
+    expect(run.stderr).toContain('Diff coverage 40% is below 80%');
+    expect(run.stderr).not.toContain('⚠');
+    expect(run.status).toBe(1);
+  });
+
+  it('--include that matches nothing because of [ ] says that they match themselves', () => {
+    const run = runCli(repo, '--lcov', 'coverage/lcov.info', '--compare-branch', 'main', '--include', 'packages/app/src/*.[jt]s', '-q');
+    expect(run.stdout).toContain('Diff coverage: 100%');
+    expect(run.stderr).toContain("match the include patterns 'packages/app/src/*.[jt]s'");
+    expect(run.stderr).toContain('[ and ] match themselves');
+    expect(run.stderr).not.toContain('written from the repo root');
+  });
+
+  it('--include replaces the include list from the config file', () => {
+    const config = path.join(tmpRoot, 'include-config.json');
+    fs.writeFileSync(config, JSON.stringify({ lcov: 'coverage/lcov.info', compareBranch: 'main', include: ['packages/other/**'], quiet: true }));
+    expect(runCli(repo, '-c', config).stdout).toContain('Diff coverage: 100%');
+    expect(runCli(repo, '-c', config, '--include', 'packages/app/**').stdout).toContain('Diff coverage: 40%');
+  });
+
+  it('reads a single pattern given as a string for include and exclude in the config file', () => {
+    const config = path.join(tmpRoot, 'string-patterns.json');
+    fs.writeFileSync(config, JSON.stringify({ lcov: 'coverage/lcov.info', compareBranch: 'main', include: 'packages/app/**', quiet: true }));
+    const included = runCli(repo, '-c', config);
+    expect(included.stdout).toContain('Diff coverage: 40%');
+    expect(included.stderr).toBe('');
+    // Up to 0.4.0 the string was split into single characters, each a pattern, so nothing was excluded (40%).
+    fs.writeFileSync(config, JSON.stringify({ lcov: 'coverage/lcov.info', compareBranch: 'main', exclude: 'packages/app/**', quiet: true }));
+    const excluded = runCli(repo, '-c', config);
+    expect(excluded.stdout).toContain('Diff coverage: 100%');
+    expect(excluded.stderr).toBe('');
+  });
+
+  it('rejects include or exclude in the config file that is not a list of patterns', () => {
+    const config = path.join(tmpRoot, 'bad-patterns.json');
+    fs.writeFileSync(config, JSON.stringify({ lcov: 'coverage/lcov.info', compareBranch: 'main', include: 5 }));
+    const badInclude = runCli(repo, '-c', config);
+    expect(badInclude.stderr).toContain('"include" in the config file must be a list of glob patterns');
+    expect(badInclude.status).toBe(1);
+    fs.writeFileSync(config, JSON.stringify({ lcov: 'coverage/lcov.info', compareBranch: 'main', exclude: ['dist/**', 1] }));
+    const badExclude = runCli(repo, '-c', config);
+    expect(badExclude.stderr).toContain('"exclude" in the config file must be a list of glob patterns');
+    expect(badExclude.status).toBe(1);
+  });
+
+  it('rejects a config file that is not a JSON object, instead of crashing', () => {
+    const config = path.join(tmpRoot, 'not-an-object.json');
+    for (const content of ['null', '[]', '5']) {
+      fs.writeFileSync(config, content);
+      const run = runCli(repo, '-c', config, '--lcov', 'coverage/lcov.info', '--compare-branch', 'main');
+      expect(run.stderr).toContain('❌ Could not parse config file: expected a JSON object');
+      expect(run.stderr).not.toContain('TypeError');
+      expect(run.status).toBe(1);
+    }
+  });
+
+  it('warns that an empty lcov file has no coverage data, instead of blaming test imports', () => {
+    const run = runCli(pkg, '--lcov', 'coverage/empty.info', '--compare-branch', 'main', '-q');
+    expect(run.stdout).toBe('Diff coverage: 100%\n');
+    expect(run.stderr).toContain(
+      "coverage/empty.info has no coverage data, so the changed source file couldn't be measured and the result above is not meaningful."
+    );
+    expect(run.stderr).not.toContain('collectCoverageFrom');
+    expect(run.status).toBe(0);
+    // Also with --strict, where the result is 0% for the same reason.
+    const strict = runCli(pkg, '--lcov', 'coverage/empty.info', '--compare-branch', 'main', '--strict', '-q');
+    expect(strict.stdout).toContain('Diff coverage: 0%');
+    expect(strict.stderr).toContain('coverage/empty.info has no coverage data');
+    // And with --include, which then has nothing to match.
+    const included = runCli(pkg, '--lcov', 'coverage/empty.info', '--compare-branch', 'main', '--include', 'packages/app/**', '-q');
+    expect(included.stderr).toContain('coverage/empty.info has no coverage data');
+    expect(included.stderr).not.toContain('include patterns');
+  });
+
+  it('warns that an empty lcov file has no coverage data when no changed file counts as source', () => {
+    // Page.astro isn't a source file while no lcov file covers an .astro file, so it isn't counted,
+    // even with --strict: the warning is the only sign that nothing was measured.
+    const run = runCli(pkg, '--lcov', 'coverage/empty.info', '--compare-branch', 'main', '--include', '**/*.astro', '--strict', '--fail-under', '80', '-q');
+    expect(run.stdout).toBe('Diff coverage: 100%\n');
+    expect(run.stderr).toContain(
+      'coverage/empty.info has no coverage data, so no changed file could be measured and the result above is not meaningful.'
+    );
+    expect(run.status).toBe(0);
+  });
+
+  it('warns that no lcov path exists in the checkout when no changed file counts as source', () => {
+    const run = runCli(repo, '--lcov', 'artifacts/app.info', '--compare-branch', 'main', '--include', '**/*.astro', '-q');
+    expect(run.stdout).toBe('Diff coverage: 100%\n');
+    expect(run.stderr).toContain('None of the 1 file paths in artifacts/app.info exist in this checkout');
   });
 
   it('--lcov-root sets the directory explicitly', () => {

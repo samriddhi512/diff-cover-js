@@ -19,7 +19,7 @@
   "@type": "TechArticle",
   "headline": "Jest diff coverage: test coverage on changed lines only",
   "url": "https://samriddhi512.github.io/diff-cover-js/jest/",
-  "dateModified": "2026-11-20",
+  "dateModified": "2026-12-15",
   "author": { "@type": "Person", "name": "Samriddhi", "url": "https://github.com/samriddhi512" },
   "about": { "@id": "https://samriddhi512.github.io/diff-cover-js/#software" }
 }
@@ -58,10 +58,14 @@ module.exports = {
   collectCoverage: true,
   coverageDirectory: 'coverage',
   coverageReporters: ['lcov', 'text'],
+  // Also record coverage for source files that no test imports
+  collectCoverageFrom: ['src/**/*.{js,jsx,ts,tsx}', '!src/**/*.d.ts'],
 };</code></pre>
     <p>Or pass it on the command line without changing the config:</p>
 <pre><code>npx jest --coverage --coverageReporters=lcov</code></pre>
     <p>Either way Jest writes <code>coverage/lcov.info</code>.</p>
+    <h3 id="untested-files">Include files that no test imports</h3>
+    <p>Without <code>collectCoverageFrom</code>, Jest only records coverage for the files your tests import. A new file with no tests is then missing from <code>lcov.info</code> instead of being there at 0%, so diff-cover-js can't count it. It prints a warning that lists such files, but the result leaves them out. Set <code>collectCoverageFrom</code> to the glob of your source files, as above, so that every changed file is measured. Or pass <code>--strict</code> to count changed source files missing from coverage as uncovered; changed docs, JSON and config files are never counted.</p>
 
     <h2 id="run">3. Check coverage on the changed lines</h2>
 <pre><code>npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --fail-under 80</code></pre>

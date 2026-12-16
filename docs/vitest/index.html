@@ -19,7 +19,7 @@
   "@type": "TechArticle",
   "headline": "Vitest diff coverage: coverage on changed lines only",
   "url": "https://samriddhi512.github.io/diff-cover-js/vitest/",
-  "dateModified": "2026-12-09",
+  "dateModified": "2026-12-15",
   "author": { "@type": "Person", "name": "Samriddhi", "url": "https://github.com/samriddhi512" },
   "about": { "@id": "https://samriddhi512.github.io/diff-cover-js/#software" }
 }
@@ -62,12 +62,16 @@ export default defineConfig({
     coverage: {
       provider: 'v8',            // or 'istanbul'
       reporter: ['lcov', 'text'],
+      // Also report source files that no test imports
+      include: ['src/**/*.{js,jsx,ts,tsx,vue,svelte}'],
     },
   },
 });</code></pre>
     <p>Or set it from the command line:</p>
 <pre><code>npx vitest run --coverage --coverage.reporter=lcov</code></pre>
     <p>Vitest writes <code>coverage/lcov.info</code>. If you set <code>coverage.reportsDirectory</code>, the file is in that folder instead.</p>
+    <h3 id="untested-files">Include files that no test imports</h3>
+    <p>From Vitest 4, the coverage report only includes the files that a test loads, unless you set <code>coverage.include</code>. Vitest 3 included untested files by default. Without it, a new file with no tests is missing from <code>lcov.info</code> instead of being there at 0%, so diff-cover-js can't count it. It prints a warning that lists such files, but the result leaves them out. Set <code>coverage.include</code> to the glob of your source files, as above, so that every changed file is measured.</p>
 
     <h2 id="run">3. Check the changed lines</h2>
 <pre><code>npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --fail-under 80</code></pre>
@@ -126,9 +130,11 @@ done
 npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main</code></pre>
     <p>Blocks for the same file are merged by adding hit counts, so a file covered by several packages' tests is handled correctly.</p>
     <h3>Catch missing files with <code>--strict</code></h3>
-    <p>If none of the paths in the lcov file exists in the checkout (paths from another machine or container, or a wrong <code>--lcov-root</code>), diff-cover-js prints a warning. <code>--strict</code> goes further: it counts every changed file that isn't in the lcov report as uncovered, so a file your coverage leaves out shows up as 0% instead of disappearing. It applies to <em>all</em> changed files, including <code>package.json</code>, lockfiles and config files, so exclude those:</p>
-<pre><code>npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --strict \
-  --exclude '**/*.json' '**/*.config.*'</code></pre>
+    <p>If none of the paths in the lcov file exists in the checkout (paths from another machine or container, or a wrong <code>--lcov-root</code>), diff-cover-js prints a warning. If the paths match but a changed source file isn't in the lcov report, it prints a warning listing that file. <code>--strict</code> goes further: it counts such files as uncovered, so a file your coverage leaves out shows up as 0% instead of disappearing:</p>
+<pre><code>npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --strict</code></pre>
+    <p>Only source files count: files with a <code>.js</code>, <code>.jsx</code>, <code>.mjs</code>, <code>.cjs</code>, <code>.ts</code>, <code>.tsx</code>, <code>.mts</code>, <code>.cts</code>, <code>.vue</code> or <code>.svelte</code> extension, or with the extension of any file in the lcov report. Changed docs, JSON, lockfiles, styles and config files (<code>*.config.*</code>, <code>.eslintrc.js</code>) are skipped. Up to 0.4.0 they counted too, so you had to exclude them by hand.</p>
+    <p>To check one package from the repository root, limit the check to its files with <code>--include</code>:</p>
+<pre><code>npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --include 'packages/web/**'</code></pre>
 
     <h2 id="next">Next</h2>
     <ul>

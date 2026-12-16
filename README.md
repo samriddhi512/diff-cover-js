@@ -15,7 +15,7 @@ Guides and docs: **[samriddhi512.github.io/diff-cover-js](https://samriddhi512.g
 - [The problem it solves](#the-problem-it-solves)
 - [Installation](#installation) · [Requirements](#requirements)
 - [Usage](#usage): [HTML + JSON reports](#generate-html--json-reports), [config file](#use-a-config-file-instead-of-flags), [library](#use-it-as-a-library)
-- [CLI flags](#cli-flags) · [Default excluded patterns](#default-excluded-patterns)
+- [CLI flags](#cli-flags) · [Default excluded patterns](#default-excluded-patterns) · [Files with no coverage data](#files-with-no-coverage-data)
 - [Jest setup](#jest-setup) · [Vitest setup](#vitest-setup) · [GitHub Actions](#use-in-github-actions) · [Monorepos and subfolders](#monorepos-and-subfolders)
 - [How it works](#how-it-works) · [Uncommitted changes](#uncommitted-changes)
 - [Output formats](#output-formats) · [Branch coverage](#branch-coverage)
@@ -113,6 +113,8 @@ In `--strict` mode the source of a file missing from coverage is read from the w
 calculateDiffCoverage(diffs, lcov, { strict: true, readSource: (file) => myReadFile(file) });
 ```
 
+Pass `include` to check only some of the changed files, like `--include`: `calculateDiffCoverage(diffs, lcov, { include: ['packages/web/**'] })`. `result.missingFromLcov` lists the changed source files that have no coverage data, and `SOURCE_EXTENSIONS` is the default list of source file extensions; see [Files with no coverage data](#files-with-no-coverage-data).
+
 `resolveLcovPaths(lcov, lcovPath, { lcovRoot })` takes the directory explicitly instead of detecting it, like `--lcov-root`. It returns a new map and doesn't modify the one passed in. `parseLcov()` and `calculateDiffCoverage()` on their own read relative lcov paths from the repo root, as before.
 
 `mergeLcovCoverage(into, from)` is also exported for combining coverage records for the same file.
@@ -126,9 +128,10 @@ calculateDiffCoverage(diffs, lcov, { strict: true, readSource: (file) => myReadF
 | `--lcov-root <dir>` | auto | Directory that relative paths in the lcov file start from. Detected automatically; see [Monorepos and subfolders](#monorepos-and-subfolders) |
 | `--fail-under <percent>` | `0` | Exit code 1 if diff coverage is below this |
 | `--format <formats>` | — | Output formats: `html`, `json`, `markdown` — with optional paths |
+| `--include <globs...>` | — | Only check the changed files that match one of these glob patterns, written from the repo root (e.g. `'packages/web/**'`). Exclude patterns still apply. Replaces `include` from the config file |
 | `--exclude <globs...>` | — | Additional glob patterns to exclude on top of the built-in defaults |
 | `--no-default-excludes` | off | Skip the built-in test/spec/`.d.ts` file exclusions entirely |
-| `--strict` | off | Treat files missing from coverage data as 0% covered (only their code lines count; blank and comment lines are skipped, so a file where only comments changed shows ✓ 100%) |
+| `--strict` | off | Count changed source files that have no coverage data as uncovered (only their code lines count; blank and comment lines are skipped, so a file where only comments changed shows ✓ 100%). Docs, JSON, styles and config files never count; see [Files with no coverage data](#files-with-no-coverage-data) |
 | `--diff-range-notation <...∣..>` | `...` | Git diff range notation (symmetric `...` or simple `..`) |
 | `--ignore-staged` | off | Don't count staged changes |
 | `--ignore-unstaged` | off | Don't count unstaged changes in the working tree |
@@ -142,13 +145,38 @@ These file patterns are excluded from diff coverage by default (test/spec files 
 
 ```
 **/*.test.ts    **/*.test.tsx    **/*.test.js    **/*.test.jsx
+**/*.test.mjs   **/*.test.cjs    **/*.test.mts   **/*.test.cts
 **/*.spec.ts    **/*.spec.tsx    **/*.spec.js    **/*.spec.jsx
+**/*.spec.mjs   **/*.spec.cjs    **/*.spec.mts   **/*.spec.cts
 **/__tests__/**
 **/__mocks__/**
-**/*.d.ts
+**/*.d.ts       **/*.d.mts       **/*.d.cts
 ```
 
+Include and exclude patterns are matched against paths from the repo root. `*` matches within one file or folder name, `**` across folders, `?` one character, and `{a,b}` either alternative, as in Jest and Vitest globs: `'src/**/*.{js,ts}'`. `[` and `]` match themselves, so a Next.js path such as `'app/[id]/**'` can be written as it is.
+
 > **Note:** The Python diff-cover tool has no built-in default exclusions — it relies on explicit `--exclude` flags. The default exclusions here are a JS-ecosystem convenience. Pass `--no-default-excludes` to match the Python tool's behavior exactly.
+
+### Files with no coverage data
+
+Jest and Vitest only record coverage for the files that a test imports, unless you list your source files in their config (see [Jest setup](#jest-setup) and [Vitest setup](#vitest-setup)). A changed file that no test reaches is then missing from `lcov.info`, instead of being there at 0%.
+
+A changed file that is in the lcov report is always measured. diff-cover-js sorts the changed files that have no coverage data into two groups:
+
+- **Source code.** Files with one of these extensions, or with the extension of any file in the lcov report (so `.astro` files count when the lcov report covers one):
+
+  ```
+  .js  .jsx  .mjs  .cjs  .ts  .tsx  .mts  .cts  .vue  .svelte
+  ```
+
+  Without `--strict`, they are left out of the total, and a warning lists them: in the console report, on stderr (also with `--quiet`), and in the Markdown, HTML and JSON reports (`filesMissingFromLcov`). The exit code doesn't change. With `--strict`, they count as uncovered.
+- **Everything else** is skipped, with or without `--strict`: docs, JSON, YAML, styles and lockfiles, and also tool configuration with a source extension: files named `*.config.*` (`vite.config.ts`, `eslint.config.mjs`) and paths with a file or folder name that starts with a dot (`.eslintrc.js`, `.storybook/main.ts`). Only the file name decides this, so app code named that way, such as Angular's `app.config.ts`, is skipped too while it has no coverage data. Once your test runner records coverage for it (see [Jest setup](#jest-setup) and [Vitest setup](#vitest-setup)), it is measured like any other file.
+
+To fix the warning, make your test runner record coverage for every source file (best, because then their real coverage counts), pass `--strict` to count them as uncovered, or leave them out on purpose with `--exclude`.
+
+If the lcov file has no coverage data at all, for example because the tests ran without coverage, the warning says that instead. That warning is shown whatever files changed, also when none of them counts as source code, such as a diff of only `.astro` files.
+
+> **Changed in 0.5.0:** up to 0.4.0, `--strict` counted every changed file missing from coverage as uncovered, including `README.md`, `package.json` and CSS files, so it reported less than the real figure unless you excluded those by hand. Without `--strict`, changed files missing from coverage were listed in the console report only, with no warning.
 
 ## Jest setup
 
@@ -160,8 +188,12 @@ module.exports = {
   collectCoverage: true,
   coverageDirectory: 'coverage',
   coverageReporters: ['lcov', 'text'],
+  // Also record coverage for source files that no test imports, so they count as uncovered
+  collectCoverageFrom: ['src/**/*.{js,jsx,ts,tsx}', '!src/**/*.d.ts'],
 };
 ```
+
+Without `collectCoverageFrom`, Jest only records the files that a test imports. A new file with no tests is then missing from `lcov.info`, so diff-cover-js can't count it and [warns](#files-with-no-coverage-data) instead.
 
 ## Vitest setup
 
@@ -176,12 +208,16 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['lcov', 'text'],
+      // Also report source files that no test imports, so they count as uncovered
+      include: ['src/**/*.{js,jsx,ts,tsx,vue,svelte}'],
     },
   },
 });
 ```
 
-Then run `npx vitest run --coverage`. Istanbul/nyc (`--reporter=lcov`) and c8 (`--reporter=lcov`) also write a `coverage/lcov.info` that diff-cover-js reads.
+Then run `npx vitest run --coverage`. From Vitest 4, coverage only includes the files that a test loads unless you set `coverage.include`; Vitest 3 included untested files by default. Without it, a new file with no tests is missing from `lcov.info`, so diff-cover-js can't count it and [warns](#files-with-no-coverage-data) instead.
+
+Istanbul/nyc (`--reporter=lcov`) and c8 (`--reporter=lcov`) also write a `coverage/lcov.info` that diff-cover-js reads. Pass them `--all` to include files that no test loads.
 
 ## Use in GitHub Actions
 
@@ -210,6 +246,7 @@ npx diff-cover-js --lcov packages/app/coverage/lcov.info --compare-branch origin
 If the lcov file is somewhere else (for example a downloaded CI artifact) and you run from the repo root, say where its paths start from with `--lcov-root packages/app`, or `"lcovRoot": "packages/app"` in the config file.
 
 - All relative paths in one lcov file must start from the same directory. An lcov file concatenated from several packages, each with its own relative paths, is not supported: run diff-cover-js once per package, or generate the coverage from the repo root.
+- The git diff always covers the whole repository. When you run diff-cover-js once per package, add `--include 'packages/app/**'` so that each run checks only its own package. Otherwise a pull request that also changes another package gets a warning about that package's source files, which aren't in this lcov file, and with `--strict` they count as uncovered. `--include` patterns are written from the repo root, also when you run from the package directory. If no file in the lcov report matches them, nothing can be measured, so a warning is printed to stderr, also with `--quiet`. When you run from a package directory, it suggests the patterns written from the repo root. The exit code doesn't change.
 - Absolute paths in the lcov file are not affected.
 - If none of the paths in the lcov file exists on disk (paths from another machine or container, or a wrong `--lcov-root`), a warning is printed to stderr, also with `--quiet`. The exit code doesn't change.
 
@@ -219,7 +256,7 @@ If the lcov file is somewhere else (for example a downloaded CI artifact) and yo
 
 1. Finds the base commit (`git merge-base <compare-branch> HEAD`, or the compare branch itself with `--diff-range-notation ..`) and runs `git diff <base> --unified=0` to get the exact lines you added, including staged and unstaged changes
 2. Reads `lcov.info` to get per-line hit counts for instrumented files. If the same source file appears in several `SF:` blocks (Jest multi-project setups, concatenated or sharded reports), or under different paths that resolve to the same file, the blocks are merged by adding hit counts, as `lcov` does
-3. Cross-references: for each added line, is it in the coverage data and was it executed?
+3. Cross-references: for each added line, is it in the coverage data and was it executed? Changed source files with no coverage data are listed with a warning, or counted as uncovered with `--strict`; other changed files with no coverage data (docs, config) are skipped. See [Files with no coverage data](#files-with-no-coverage-data)
 4. Non-executable lines (blank lines, comments, type declarations) are automatically skipped — they don't count for or against coverage. With `--strict`, a file with no lcov entry has no data to say which lines are executable, so its source is read from the working tree and blank and comment lines are skipped
 5. Reports the percentage of your added executable lines that were covered
 6. If the lcov file has branch data (`BRDA:` records), also counts the branches on your added lines that were taken at least once and reports them as a separate branch coverage figure
@@ -271,7 +308,7 @@ When a mode excludes some changes, a line is counted only if its current content
 ```
 
 **HTML** — table with per-file coverage % and missing line ranges  
-**JSON** — structured output for CI dashboards and PR comment bots  
+**JSON** — structured output for CI dashboards and PR comment bots. `filesMissingFromLcov` lists the changed source files with no coverage data  
 **Markdown** — for posting in PR descriptions
 
 ### Branch coverage

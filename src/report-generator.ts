@@ -30,6 +30,11 @@ export interface ReportDict {
   totalNumCoveredBranches: number;
   /** Integer percent of changed branches covered; null when there are none */
   totalPercentBranchesCovered: number | null;
+  /**
+   * Changed source files with no lcov entry. Without strict mode they are not counted and not in
+   * srcStats; with it they are in srcStats with missingFromLcov: true.
+   */
+  filesMissingFromLcov: string[];
 }
 
 /**
@@ -89,8 +94,18 @@ export function buildReportDict (result: DiffCoverageResult, diffName: string): 
     totalNumBranches: result.totalBranches,
     totalNumCoveredBranches: result.totalCoveredBranches,
     totalPercentBranchesCovered: result.overallBranchPercent,
+    filesMissingFromLcov: [...result.missingFromLcov],
   };
 }
+
+/** Changed source files with no lcov entry that the report doesn't count (none in strict mode). */
+function uncountedFiles (dict: ReportDict): string[] {
+  const counted = new Set(Object.keys(dict.srcStats));
+  return dict.filesMissingFromLcov.filter(f => !counted.has(f)).sort((a, b) => a.localeCompare(b));
+}
+
+const UNCOUNTED_HEADING = 'Not in coverage data';
+const UNCOUNTED_TEXT = 'These changed source files have no coverage data, so the total leaves them out:';
 
 // ─── JSON Report (mirrors JsonReportGenerator) ────────────────────────────────
 
@@ -119,6 +134,7 @@ export function generateMarkdownReport (result: DiffCoverageResult, diffName: st
 
   const noData = entries.length === 0;
   const lineWord = (n: number) => n === 1 ? 'line' : 'lines';
+  const uncounted = uncountedFiles(dict);
 
   return [
     '# Diff Coverage',
@@ -128,6 +144,14 @@ export function generateMarkdownReport (result: DiffCoverageResult, diffName: st
       ? 'No lines with coverage information in this diff.'
       : fileLines.join('\n'),
     '',
+    ...(uncounted.length === 0 ? [] : [
+      `## ${UNCOUNTED_HEADING}`,
+      '',
+      UNCOUNTED_TEXT,
+      '',
+      ...uncounted.map(f => `- ${f}`),
+      '',
+    ]),
     ...(noData ? [] : [
       '## Summary',
       '',
@@ -209,6 +233,14 @@ export function generateHtmlReport (
       </tbody>
     </table>`;
 
+  const uncounted = uncountedFiles(dict);
+  const uncountedSection = uncounted.length === 0 ? '' : `
+  <h2 style="color:#b9770e">${UNCOUNTED_HEADING}</h2>
+  <p>${UNCOUNTED_TEXT}</p>
+  <ul>${uncounted.map(f => `
+    <li style="font-family:monospace">${escapeHtml(f)}</li>`).join('')}
+  </ul>`;
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -227,6 +259,7 @@ export function generateHtmlReport (
   <p style="color:#666">Diff: <code>${escapeHtml(dict.diffName)}</code></p>
   ${summary}
   ${table}
+  ${uncountedSection}
 </body>
 </html>`;
 }

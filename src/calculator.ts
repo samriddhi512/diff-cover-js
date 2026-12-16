@@ -1,4 +1,5 @@
 import fs from 'fs';
+import path from 'path';
 import { FileDiff } from './git-diff';
 import { LcovFileCoverage, mergeLcovCoverage } from './lcov-parser';
 import { toRepoRelativePath, findRepoRoot } from './path-utils';
@@ -31,7 +32,11 @@ export interface FileStats {
 
 export interface DiffCoverageResult {
   files: FileStats[];
-  /** Files that appeared in the diff but had no lcov entry at all */
+  /**
+   * Changed source files that had no lcov entry at all (see isSourceFile). Without strict mode they
+   * are not counted. Changed files that aren't source code, such as docs, JSON and config files,
+   * are left out of the result when they have no lcov entry, so they are never listed here.
+   */
   missingFromLcov: string[];
   totalAdded: number;
   totalCoverable: number;
@@ -117,8 +122,44 @@ function copyCoverage (coverage: LcovFileCoverage): LcovFileCoverage {
   return copy;
 }
 
-// Glob → RegExp converter, processed character-by-character.
-// Supports **/ (path prefix), ** (any chars), * (single segment), ? (single char).
+/**
+ * Expand {a,b} alternatives into one pattern each, like a shell or Jest/Vitest globs:
+ * 'src/**\/*.{js,ts}' → ['src/**\/*.js', 'src/**\/*.ts']. Groups can nest and there can be several.
+ * A group with no comma at its own level ({a}) or with no closing brace is kept as it is.
+ */
+function expandBraces (pattern: string): string[] {
+  for (let open = pattern.indexOf('{'); open !== -1; open = pattern.indexOf('{', open + 1)) {
+    let depth = 0;
+    let close = -1;
+    const commas: number[] = [];
+    for (let i = open; i < pattern.length && close === -1; i++) {
+      if (pattern[i] === '{') {
+        depth++;
+      } else if (pattern[i] === '}') {
+        depth--;
+        if (depth === 0) close = i;
+      } else if (pattern[i] === ',' && depth === 1) {
+        commas.push(i);
+      }
+    }
+    if (close === -1 || commas.length === 0) continue;
+    const before = pattern.slice(0, open);
+    const after = pattern.slice(close + 1);
+    const bounds = [open, ...commas, close];
+    const expanded: string[] = [];
+    for (let k = 0; k < bounds.length - 1; k++) {
+      // The rest of the pattern can have more groups: expand them too.
+      expanded.push(...expandBraces(before + pattern.slice(bounds[k] + 1, bounds[k + 1]) + after));
+    }
+    return expanded;
+  }
+  return [pattern];
+}
+
+// Glob → RegExp converter, processed character-by-character. Run expandBraces first.
+// Supports **/ (path prefix), ** (any chars), * (single segment), ? (single char). Every other
+// character matches itself, including [ and ], so paths such as app/[id]/page.tsx can be written as
+// they are.
 function globToRegex (pattern: string): RegExp {
   let result = '^';
   let i = 0;
@@ -148,8 +189,33 @@ function globToRegex (pattern: string): RegExp {
   return new RegExp(result);
 }
 
-function isExcluded (filePath: string, compiled: RegExp[]): boolean {
-  return compiled.some(re => re.test(filePath));
+/**
+ * Compile glob patterns once into a test for repo-relative paths: true when the path matches at
+ * least one of them. This is how include and exclude patterns are matched.
+ */
+export function globMatcher (patterns: string[]): (filePath: string) => boolean {
+  const compiled = patterns.flatMap(expandBraces).map(globToRegex);
+  return filePath => compiled.some(re => re.test(filePath));
+}
+
+/**
+ * Extensions of the files that count as source code when a changed file has no coverage data.
+ * A file that is in the lcov report is always measured, whatever its extension.
+ */
+export const SOURCE_EXTENSIONS = ['.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts', '.vue', '.svelte'];
+
+/**
+ * Whether a changed file that has no coverage data is source code, which tests are expected to cover.
+ * Its extension must be in `sourceExtensions`: SOURCE_EXTENSIONS plus the extensions of the files
+ * in the lcov report. Tool configuration doesn't count: files named `*.config.*` (vite.config.ts,
+ * eslint.config.mjs) and paths with a file or folder whose name starts with a dot (.eslintrc.js,
+ * .storybook/main.ts). Everything else, such as docs, JSON, styles and lockfiles, isn't source code.
+ */
+function isSourceFile (filePath: string, sourceExtensions: Set<string>): boolean {
+  if (!sourceExtensions.has(path.posix.extname(filePath).toLowerCase())) return false;
+  const segments = filePath.split('/');
+  if (segments.some(segment => segment.startsWith('.'))) return false;
+  return !segments[segments.length - 1].includes('.config.');
 }
 
 export const DEFAULT_EXCLUDES = [
@@ -161,17 +227,33 @@ export const DEFAULT_EXCLUDES = [
   '**/*.spec.js',
   '**/*.test.jsx',
   '**/*.spec.jsx',
+  '**/*.test.mjs',
+  '**/*.test.cjs',
+  '**/*.test.mts',
+  '**/*.test.cts',
+  '**/*.spec.mjs',
+  '**/*.spec.cjs',
+  '**/*.spec.mts',
+  '**/*.spec.cts',
   '**/__tests__/**',
   '**/__mocks__/**',
   '**/*.d.ts',
+  '**/*.d.mts',
+  '**/*.d.cts',
 ];
 
 export interface CalculatorOptions {
   /**
-   * When true, files in the diff but absent from lcov are counted as 0% covered.
-   * Default (false): those files are listed as warnings but excluded from the %.
+   * When true, changed source files absent from lcov are counted as 0% covered.
+   * Default (false): those files are listed in `missingFromLcov` but excluded from the %.
+   * Changed files that aren't source code are never counted when they're absent from lcov.
    */
   strict?: boolean;
+  /**
+   * Glob patterns of the changed files to check, matched against repo-relative paths. When given,
+   * only changed files that match at least one of them are checked. Exclude patterns still apply.
+   */
+  include?: string[];
   /** Additional glob patterns to exclude from the diff analysis */
   exclude?: string[];
   /**
@@ -196,7 +278,9 @@ export function calculateDiffCoverage (
     ? [...(options.exclude ?? [])]
     : [...DEFAULT_EXCLUDES, ...(options.exclude ?? [])];
   // Pre-compile once — not per file/pattern pair
-  const compiledExcludes = rawPatterns.map(globToRegex);
+  const isExcluded = globMatcher(rawPatterns);
+  const includePatterns = options.include ?? [];
+  const isIncluded = globMatcher(includePatterns);
 
   // Different raw paths (e.g. "/abs/repo/src/a.ts" and "src/a.ts") can normalize to the
   // same file. Merge them instead of letting the last one win. Each entry is copied before
@@ -212,6 +296,14 @@ export function calculateDiffCoverage (
     }
   }
 
+  // An extension that the lcov report has coverage for is source code in this project, even if it
+  // isn't in SOURCE_EXTENSIONS (.astro, .coffee, ...). A file with no extension doesn't add one.
+  const sourceExtensions = new Set(SOURCE_EXTENSIONS);
+  for (const filePath of normalizedLcov.keys()) {
+    const ext = path.posix.extname(filePath).toLowerCase();
+    if (ext !== '') sourceExtensions.add(ext);
+  }
+
   const files: FileStats[] = [];
   const missingFromLcov: string[] = [];
   let totalAdded = 0;
@@ -221,11 +313,14 @@ export function calculateDiffCoverage (
   let totalCoveredBranches = 0;
 
   for (const diff of diffs) {
-    if (isExcluded(diff.filePath, compiledExcludes)) continue;
+    if (isExcluded(diff.filePath)) continue;
+    if (includePatterns.length > 0 && !isIncluded(diff.filePath)) continue;
 
     const coverage = normalizedLcov.get(diff.filePath);
 
     if (coverage === undefined) {
+      // Docs, JSON, styles and config have no coverage data because there is nothing to cover.
+      if (!isSourceFile(diff.filePath, sourceExtensions)) continue;
       missingFromLcov.push(diff.filePath);
 
       if (options.strict === true) {

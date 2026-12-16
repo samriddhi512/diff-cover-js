@@ -45,7 +45,8 @@ describe('nonCodeLineNumbers: code after a comment is code', () => {
 });
 
 describe('strict mode reads the working tree by default', () => {
-  const fixtureRel = 'test/.strict-default-read-fixture.ts';
+  // No leading dot: a dotfile with no coverage data counts as tool config, not source code.
+  const fixtureRel = 'test/strict-default-read-fixture.ts';
   const fixtureAbs = path.join(findRepoRoot(), fixtureRel);
 
   beforeAll(() => {

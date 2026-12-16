@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { calculateDiffCoverage } from '../src/calculator';
 import { FileDiff } from '../src/git-diff';
 import { LcovFileCoverage } from '../src/lcov-parser';
-import { anyLcovPathExists, findLcovRoot, resolveLcovPaths } from '../src/lcov-paths';
+import { anyLcovPathExists, findLcovRoot, repoRelativeDir, resolveLcovPaths } from '../src/lcov-paths';
 import { toRepoRelativePath } from '../src/path-utils';
 
 function touch (file: string): void {
@@ -302,5 +302,27 @@ describe('anyLcovPathExists', () => {
   it('checks absolute paths as they are', () => {
     expect(anyLcovPathExists([path.join(app, 'src', 'foo.ts')], outside)).toBe(true);
     expect(anyLcovPathExists([path.join(outside, 'no-such-file.ts')], app)).toBe(false);
+  });
+});
+
+// ── repoRelativeDir ───────────────────────────────────────────────────────────
+
+describe('repoRelativeDir', () => {
+  it('gives where a directory is from the repo root, with / separators', () => {
+    expect(repoRelativeDir(app, root)).toBe('packages/app');
+    expect(repoRelativeDir(path.join(app, 'src'), root)).toBe('packages/app/src');
+  });
+
+  it('gives an empty path for the repo root itself', () => {
+    expect(repoRelativeDir(root, root)).toBe('');
+  });
+
+  it('compares the canonical forms, so one directory spelled two ways lines up', () => {
+    // realApp has symlinks resolved (and 8.3 short names expanded on Windows); root does not.
+    expect(repoRelativeDir(realApp, root)).toBe('packages/app');
+  });
+
+  it('returns undefined for a directory outside the repo', () => {
+    expect(repoRelativeDir(outside, root)).toBeUndefined();
   });
 });

@@ -7,6 +7,8 @@ export interface DiffCoverConfig {
   lcovRoot?: string;
   compareBranch?: string;
   failUnder?: number;
+  /** Only check changed files that match these globs (same as --include, which replaces this list) */
+  include?: string[];
   exclude?: string[];
   strict?: boolean;
   quiet?: boolean;
@@ -27,6 +29,18 @@ const CONFIG_FILE_NAMES = [
 ];
 
 /**
+ * Parse the text of a config file. Throws when it isn't JSON, or isn't a JSON object: `null`, a
+ * list or a number would otherwise crash the CLI later, when it reads the options.
+ */
+export function parseConfig (text: string): DiffCoverConfig {
+  const value: unknown = JSON.parse(text);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('expected a JSON object, e.g. { "lcov": "coverage/lcov.info" }');
+  }
+  return value as DiffCoverConfig;
+}
+
+/**
  * Load config from the first matching file found, searching upward from cwd.
  * Mirrors diff-cover's config_parser.py — CLI args always override config file values.
  */
@@ -38,7 +52,7 @@ export function loadConfig (startDir = process.cwd()): DiffCoverConfig {
       const filePath = path.join(dir, name);
       if (fs.existsSync(filePath)) {
         try {
-          return JSON.parse(fs.readFileSync(filePath, 'utf8')) as DiffCoverConfig;
+          return parseConfig(fs.readFileSync(filePath, 'utf8'));
         } catch (err) {
           console.warn(
             `⚠  Could not parse config file ${filePath}: ${err instanceof Error ? err.message : String(err)}`

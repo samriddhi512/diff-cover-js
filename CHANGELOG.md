@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-16
+
+### Fixed
+
+- **`--strict` counted docs, JSON, styles and config files as uncovered code.** Every changed file missing from the lcov report counted, so changing `README.md`, `package.json` or a CSS file lowered the result unless you excluded it by hand. Changed files that have no coverage data now count only when they are source code: files with a `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`, `.vue` or `.svelte` extension, or with the extension of any file in the lcov report. Tool configuration doesn't count either: files named `*.config.*` and paths with a file or folder name that starts with a dot (`.eslintrc.js`, `.storybook/main.ts`). A changed file that is in the lcov report is measured as before, whatever its name. With `--strict`, the result can be higher than in 0.4.0; check the threshold if CI uses `--fail-under`.
+- **A new source file that no test imports left the result looking better than it was, with no warning.** Jest (without `collectCoverageFrom`) and Vitest 4 (without `coverage.include`) only write coverage for files that a test imports, so such a file is missing from `lcov.info` and isn't counted. diff-cover-js now prints a warning on stderr, also with `--quiet`, listing the changed source files that have no coverage data and how to fix it. The Markdown and HTML reports list them in a "Not in coverage data" section. The warning isn't shown with `--strict`, which counts those files as uncovered, or when the 0.4.0 warning that no lcov path exists in the checkout is shown, because that is the cause. When the lcov file has no coverage data at all, the warning says that instead, also with `--strict`, and also when none of the changed files counts as source code. The result and the exit code don't change.
+- **`exclude` in the config file written as a single string excluded nothing.** `"exclude": "dist/**"` was split into single characters, each used as a pattern. A single string now counts as one pattern, for `exclude` and `include`, and any other value that isn't a list of strings stops with an error.
+- **Glob patterns with `{a,b}` matched nothing.** `{`, `}` and `,` matched themselves, so `--exclude 'src/**/*.{gen,generated}.ts'` excluded nothing. Patterns in `--include`, `--exclude` and the config file now expand `{a,b}` into one pattern for each alternative, as Jest and Vitest globs do, so the `coverage.include` pattern from a Vitest config, such as `'src/**/*.{js,ts}'`, works in `--include` too. `[` and `]` still match themselves, so paths such as `app/[id]/page.tsx` can be written as they are.
+- **A config file with `null`, a list or a number instead of an object crashed with a TypeError.** With `-c`, such a file now stops with an error. When the config file is found automatically, it is ignored with a warning, like a file that isn't valid JSON.
+
+### Added
+
+- `--include <globs...>` flag and `include` config key: only check the changed files that match one of the patterns, written from the repo root. Exclude patterns still apply. `--include` replaces the config file's list. If no file in the lcov report matches the patterns, nothing can be measured, so a warning is printed on stderr, also with `--quiet`. When you run from a package directory, it suggests the patterns written from the repo root (`src/**` → `packages/app/src/**`). Library: the `include` option of `calculateDiffCoverage()`.
+- `filesMissingFromLcov` in the JSON report: the changed source files with no coverage data. Without `--strict` they aren't in `srcStats`.
+- `SOURCE_EXTENSIONS` export: the default list of source file extensions.
+
+### Changed
+
+- The default excludes also cover test, spec and declaration files with the `.mjs`, `.cjs`, `.mts` and `.cts` extensions: `*.test.mjs`, `*.spec.cts`, `*.d.mts` and so on. Up to 0.4.0 such files were measured when they were in the lcov report, and counted as uncovered with `--strict` when they weren't. `--no-default-excludes` turns these off too.
+- `DiffCoverageResult.missingFromLcov` lists only changed source files, as described above. Changed files that aren't source code and have no coverage data are left out of the result.
+- Console wording: "ℹ Changed files not collected for coverage (pass --strict to fail on these)" is now "⚠ Changed source files with no coverage data, not counted in the total (pass --strict to count them)". Check any script that matches this text.
+- Docs: the Jest and Vitest setup in the README and on the docs site now set `collectCoverageFrom` and `coverage.include`, so files that no test imports get coverage data. The monorepo docs recommend `--include 'packages/app/**'` when you run diff-cover-js once per package, so that changes to other packages aren't reported.
+
 ## [0.4.0] - 2026-12-09
 
 ### Fixed
@@ -82,7 +105,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Console, HTML, JSON and Markdown reports (`--format`).
 - `.diff-cover-js.json` config file.
 
-[Unreleased]: https://github.com/samriddhi512/diff-cover-js/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/samriddhi512/diff-cover-js/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/samriddhi512/diff-cover-js/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/samriddhi512/diff-cover-js/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/samriddhi512/diff-cover-js/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/samriddhi512/diff-cover-js/compare/v0.2.0...v0.3.0
