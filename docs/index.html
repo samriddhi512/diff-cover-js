@@ -83,7 +83,7 @@ npx jest --coverage --coverageReporters=lcov
 npx vitest run --coverage --coverage.reporter=lcov
 
 npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --fail-under 80</code></pre>
-    <p>The command exits with code 1 when coverage on the changed lines is below 80%. Requirements: Node.js 16 or later, an <code>lcov.info</code> file, and a git repository with the base branch available locally.</p>
+    <p>The command exits with code 1 when coverage on the changed lines is below 80%. Requirements: Node.js 18 or later, an <code>lcov.info</code> file, and a git repository with the base branch available locally.</p>
 
     <h3>Example output</h3>
 <pre><code>────────────────────────────────────────────────────────────────
@@ -109,11 +109,11 @@ npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --fail-
     <ul class="features">
       <li><strong>Line coverage on changed lines</strong>Blank lines, comments and type-only lines are skipped automatically.</li>
       <li><strong>Branch coverage on changed lines</strong>Reads lcov <code>BRDA</code> records and lists lines with untaken branches.</li>
-      <li><strong>Fails CI on a threshold</strong><code>--fail-under 80</code> exits with code 1 below the limit.</li>
-      <li><strong>Console, HTML, JSON, Markdown</strong>Markdown for PR comments and job summaries, JSON for bots and dashboards.</li>
+      <li><strong>Fails CI on a threshold</strong><code>--fail-under 80</code> exits with code 1 below the limit; <code>--fail-under-branch</code> does the same for branches.</li>
+      <li><strong>Console, HTML, JSON, Markdown, GitHub annotations</strong>Markdown for PR comments and job summaries, annotations on the changed lines in the pull request, JSON for bots and dashboards.</li>
       <li><strong>Uncommitted changes too</strong>Counts committed, staged and unstaged changes by default, so you can check before you push.</li>
-      <li><strong>Merges lcov blocks</strong>Jest multi-project, sharded or concatenated reports are merged by adding hit counts.</li>
-      <li><strong>Skips tests by default</strong><code>*.test.*</code>, <code>*.spec.*</code>, <code>__tests__</code>, <code>__mocks__</code> and <code>.d.ts</code> are excluded.</li>
+      <li><strong>Merges lcov reports</strong>Several <code>--lcov</code> files, Jest multi-project, sharded or concatenated reports are merged by adding hit counts.</li>
+      <li><strong>Skips tests by default</strong><code>*.test.*</code>, <code>*.spec.*</code>, <code>__tests__</code>, <code>__mocks__</code>, stories, test setup, <code>.d.ts</code> and the top-level test folders are excluded.</li>
       <li><strong>CLI, config file or library</strong>Flags, a <code>.diff-cover-js.json</code> file, or a typed TypeScript API.</li>
     </ul>
 
@@ -137,20 +137,22 @@ npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --fail-
     <p>No. <code>diff-cover</code> on npm is a separate TypeScript port of Python diff-cover by another author. diff-cover-js is an independent tool focused on lcov reports from the JavaScript ecosystem. See the <a href="/diff-cover-js/comparison/">comparison</a> for the differences.</p>
 
     <h3>Do I need Python?</h3>
-    <p>No. diff-cover-js is a Node.js port of the idea behind <a href="https://github.com/Bachmann1234/diff_cover">Python diff-cover</a>, with similar flags. It has two runtime dependencies and runs on Node.js 16 or later.</p>
+    <p>No. diff-cover-js is a Node.js port of the idea behind <a href="https://github.com/Bachmann1234/diff_cover">Python diff-cover</a>, with similar flags. It has two runtime dependencies and runs on Node.js 18 or later.</p>
 
     <h3>Which test runners does it support?</h3>
     <p>Anything that writes an lcov report: Jest, Vitest (v8 or Istanbul provider), nyc/Istanbul, and c8. Cobertura XML is not supported.</p>
 
     <h3>Does it work outside GitHub?</h3>
-    <p>Yes. It only needs git, Node.js and the lcov file, so it runs the same in GitLab CI, Bitbucket Pipelines, Jenkins, CircleCI or on your laptop. In CI, fetch enough history to find the merge base (for example <code>fetch-depth: 0</code> on GitHub Actions).</p>
+    <p>Yes. It only needs git, Node.js and the lcov file, so it runs the same in GitLab CI, Bitbucket Pipelines, Jenkins, CircleCI or on your laptop. In CI, fetch enough history to find the merge base (for example <code>fetch-depth: 0</code> on GitHub Actions). If git isn't available where the check runs, save the diff with <code>git diff</code> and pass it with <code>--diff-file</code>.</p>
 
     <h3>Can I use it from code?</h3>
     <p>Yes. It exports <code>getGitDiff</code>, <code>parseLcov</code> and <code>calculateDiffCoverage</code> with TypeScript types:</p>
-<pre><code>import { getGitDiff, parseLcov, calculateDiffCoverage } from 'diff-cover-js';
+<pre><code>import { getGitDiff, parseLcov, resolveLcovPaths, calculateDiffCoverage } from 'diff-cover-js';
 
 const diffs = getGitDiff('origin/main', '...');
-const result = calculateDiffCoverage(diffs, parseLcov('coverage/lcov.info'));
+// resolveLcovPaths makes the lcov paths match the diff, also inside a package folder
+const coverage = resolveLcovPaths(parseLcov('coverage/lcov.info'), 'coverage/lcov.info');
+const result = calculateDiffCoverage(diffs, coverage);
 console.log(result.overallPercent);       // line coverage on changed lines
 console.log(result.overallBranchPercent); // branch coverage on changed lines, or null</code></pre>
     <p>The full flag reference is in the <a href="https://github.com/samriddhi512/diff-cover-js#readme">README</a>.</p>

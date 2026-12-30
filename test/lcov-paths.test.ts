@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { spawnSync } from 'child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { calculateDiffCoverage } from '../src/calculator';
 import { FileDiff } from '../src/git-diff';
@@ -141,6 +142,7 @@ describe('resolveLcovPaths', () => {
       filePath: 'src/foo.ts',
       lines: new Map([[1, 1], [2, 0]]),
       branches: new Map([[2, new Map<string, number | null>([['0:0', 3], ['0:1', null]])]]),
+      functions: new Map([[4, 0]]),
     };
     const lcov = lcovOf(foo, record('src/bar.ts', [[5, 2]]));
 
@@ -151,6 +153,7 @@ describe('resolveLcovPaths', () => {
     expect(resolvedFoo.filePath).toBe('packages/app/src/foo.ts');
     expect([...resolvedFoo.lines]).toEqual([[1, 1], [2, 0]]);
     expect([...resolvedFoo.branches!.get(2)!]).toEqual([['0:0', 3], ['0:1', null]]);
+    expect([...resolvedFoo.functions!]).toEqual([[4, 0]]);
     expect([...resolved.get('packages/app/src/bar.ts')!.lines]).toEqual([[5, 2]]);
   });
 
@@ -159,6 +162,7 @@ describe('resolveLcovPaths', () => {
       filePath: 'src/foo.ts',
       lines: new Map([[1, 1]]),
       branches: new Map([[1, new Map<string, number | null>([['0:0', 1]])]]),
+      functions: new Map([[1, 1]]),
     };
     const lcov = lcovOf(foo);
 
@@ -166,11 +170,13 @@ describe('resolveLcovPaths', () => {
     const resolvedFoo = resolved.get('packages/app/src/foo.ts')!;
     resolvedFoo.lines.set(1, 99);
     resolvedFoo.branches!.get(1)!.set('0:0', 99);
+    resolvedFoo.functions!.set(1, 99);
 
     expect([...lcov.keys()]).toEqual(['src/foo.ts']);
     expect(foo.filePath).toBe('src/foo.ts');
     expect(foo.lines.get(1)).toBe(1);
     expect(foo.branches!.get(1)!.get('0:0')).toBe(1);
+    expect(foo.functions!.get(1)).toBe(1);
   });
 
   it('leaves a record without branch data without branch data', () => {
@@ -324,5 +330,23 @@ describe('repoRelativeDir', () => {
 
   it('returns undefined for a directory outside the repo', () => {
     expect(repoRelativeDir(outside, root)).toBeUndefined();
+  });
+});
+
+describe('resolveLcovPaths with cwd in another repository', () => {
+  it('finds the repo root from cwd, not from the current directory', () => {
+    // A package of a git repository that isn't the current directory, as a library user would pass it.
+    const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'diff-cover-js-cwd-')));
+    try {
+      expect(spawnSync('git', ['init', '-q'], { cwd: repo }).status).toBe(0);
+      touch(path.join(repo, 'packages', 'app', 'src', 'foo.ts'));
+      const lcovPath = path.join(repo, 'packages', 'app', 'coverage', 'lcov.info');
+      touch(lcovPath);
+
+      const resolved = resolveLcovPaths(lcovOf(record('src/foo.ts', [[1, 1]])), lcovPath, { cwd: repo });
+      expect([...resolved.keys()]).toEqual(['packages/app/src/foo.ts']);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

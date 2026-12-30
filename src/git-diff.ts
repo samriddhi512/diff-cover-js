@@ -24,6 +24,13 @@ export interface GitDiffOptions {
    * counted as added (Python diff-cover: --include-untracked). Default: false.
    */
   includeUntracked?: boolean;
+  /**
+   * Ignore changes in whitespace and blank lines when finding the added lines, like
+   * `git diff --ignore-all-space --ignore-blank-lines` (Python diff-cover: --ignore-whitespace).
+   * A line that was only re-indented, for example by a formatter after wrapping code in a block,
+   * then doesn't count as added. Default: false.
+   */
+  ignoreWhitespace?: boolean;
   /** Directory to run git in. Defaults to process.cwd(). */
   cwd?: string;
 }
@@ -50,6 +57,9 @@ const GIT_CONFIG_OVERRIDES = [
   // Suppress prefix and mnemonic-prefix config that could alter path format
   '-c', 'diff.noprefix=no',
   '-c', 'diff.mnemonicprefix=no',
+  // diff.relative=true would print paths relative to the current directory, and leave out
+  // changes outside it, when run from a package directory.
+  '-c', 'diff.relative=false',
   // Force plain path output so parse-diff sees unquoted paths for non-ASCII filenames
   '-c', 'core.quotePath=false',
 ];
@@ -57,11 +67,21 @@ const GIT_CONFIG_OVERRIDES = [
 // --no-color and --no-ext-diff prevent ANSI escape codes / external tools from corrupting
 // parse-diff output. --unified=0 gives no context lines so every hunk line is purely + or -,
 // and makes hunk headers describe exactly the changed ranges (needed for line mapping).
-const DIFF_FLAGS = ['--unified=0', '--no-color', '--no-ext-diff'];
+// --inter-hunk-context=0 keeps diff.interHunkContext from joining nearby hunks, which would put
+// unchanged lines inside a hunk and break the line mapping. --src-prefix/--dst-prefix override
+// diff.srcPrefix/diff.dstPrefix (git 2.45+), which would change the a/ b/ that parse-diff strips.
+const DIFF_FLAGS = ['--unified=0', '--inter-hunk-context=0', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
 
-/** Diffs whose added lines we report. --diff-filter=ACMR skips deleted files. */
-function changesDiffArgs (revs: string[]): string[] {
-  return [...GIT_CONFIG_OVERRIDES, 'diff', ...revs, ...DIFF_FLAGS, '--diff-filter=ACMR'];
+/** Python diff-cover's --ignore-whitespace passes the same two flags. */
+const IGNORE_WHITESPACE_FLAGS = ['--ignore-all-space', '--ignore-blank-lines'];
+
+/**
+ * Diffs whose added lines we report. --diff-filter=ACMR skips deleted files.
+ * `extra` holds IGNORE_WHITESPACE_FLAGS when they apply: only here, because the mapping diffs must
+ * see every change to translate line numbers.
+ */
+function changesDiffArgs (revs: string[], extra: string[] = []): string[] {
+  return [...GIT_CONFIG_OVERRIDES, 'diff', ...revs, ...DIFF_FLAGS, ...extra, '--diff-filter=ACMR'];
 }
 
 /**
@@ -78,24 +98,48 @@ function fetchHint (compareRef: string): string {
   return `Make sure "${compareRef}" is fetched before running diff-cover-js.`;
 }
 
-/** Spawn git without a shell. Throws only if git could not be started. */
+/**
+ * The largest git output read, in bytes. Node can't hold a string much longer than 512 MiB, so a
+ * bigger limit would only turn the clear error below into a crash.
+ */
+const MAX_GIT_OUTPUT = 512 * 1024 * 1024;
+
+/** Spawn git without a shell. Throws only if git could not be started or its output is too large. */
 function spawnGit (args: string[], cwd: string | undefined, name: string, hint?: string): SpawnSyncReturns<string> {
   const proc = spawnSync('git', args, {
     cwd,
     encoding: 'utf8',
-    maxBuffer: 50 * 1024 * 1024,
+    maxBuffer: MAX_GIT_OUTPUT,
   });
 
   if (proc.error) {
-    const isNotFound = (proc.error as NodeJS.ErrnoException).code === 'ENOENT';
-    throw new Error(
-      isNotFound
-        ? 'git not found. Make sure git is installed and available in your PATH.'
-        : `${name} failed: ${proc.error.message}${hint ? `\n${hint}` : ''}`
-    );
+    const code = (proc.error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') {
+      throw new Error('git not found. Make sure git is installed and available in your PATH.');
+    }
+    if (code === 'ENOBUFS') {
+      throw new Error(
+        `${name} printed more than ${MAX_GIT_OUTPUT / 1024 / 1024} MiB, which is more than diff-cover-js can read. ` +
+        'Usually a large generated or data file changed. Mark it as binary in .gitattributes (e.g. "dist/bundle.js binary") ' +
+        'so that git leaves its lines out, or pass a smaller diff with --diff-file.'
+      );
+    }
+    throw new Error(`${name} failed: ${proc.error.message}${hint ? `\n${hint}` : ''}`);
   }
   return proc;
 }
+
+/** Whether the repository is a shallow clone, as actions/checkout makes by default (fetch-depth: 1). */
+function isShallowRepository (cwd: string | undefined): boolean {
+  const shallow = spawnGit(['rev-parse', '--is-shallow-repository'], cwd, 'git rev-parse');
+  return shallow.status === 0 && shallow.stdout.trim() === 'true';
+}
+
+/** Advice for CI checkouts that don't have the compare branch or enough history. */
+const SHALLOW_CLONE_HINT =
+  'This is a shallow clone. With actions/checkout, set "fetch-depth: 0", or fetch the branch with ' +
+  '"git fetch origin main". To compare a pull request with its base without fetching more history, ' +
+  'check out with "fetch-depth: 2" and pass --compare-branch HEAD^1 --diff-range-notation "..".';
 
 /** Run git and return stdout. Throws on a non-zero exit status. */
 function runGit (args: string[], cwd: string | undefined, name: string, hint?: string): string {
@@ -133,9 +177,11 @@ function resolveDiffBase (compareRef: string, rangeNotation: RangeNotation, cwd:
     // (not a git repository, safe.directory "dubious ownership", corrupt repo), so show git's
     // own message instead of telling the user to fetch.
     const stderr = rev.stderr?.trim() ?? '';
-    throw new Error(stderr
-      ? `git rev-parse exited with code ${rev.status}: ${stderr}`
-      : `Could not resolve "${compareRef}" to a commit.\n${hint}`);
+    if (stderr) throw new Error(`git rev-parse exited with code ${rev.status}: ${stderr}`);
+    throw new Error(
+      `Could not resolve "${compareRef}" to a commit.\n${hint}` +
+      (isShallowRepository(cwd) ? `\n${SHALLOW_CLONE_HINT}` : '')
+    );
   }
   if (rangeNotation === '..') return refSha;
 
@@ -146,11 +192,9 @@ function resolveDiffBase (compareRef: string, rangeNotation: RangeNotation, cwd:
   const stderr = mb.stderr?.trim() ?? '';
   if (mb.status === 1 && !stderr) {
     // Exit 1 with no output means "no common ancestor".
-    const shallow = spawnGit(['rev-parse', '--is-shallow-repository'], cwd, 'git rev-parse');
-    const isShallow = shallow.status === 0 && shallow.stdout.trim() === 'true';
     throw new Error(
       `No merge base found between "${compareRef}" and HEAD.\n` +
-      (isShallow
+      (isShallowRepository(cwd)
         ? 'This is a shallow clone, so their common ancestor is probably outside the fetched history. ' +
           'Fetch more history (e.g. "git fetch --unshallow", or "fetch-depth: 0" with actions/checkout), ' +
           'or use --diff-range-notation "..".\n'
@@ -161,13 +205,47 @@ function resolveDiffBase (compareRef: string, rangeNotation: RangeNotation, cwd:
   throw new Error(`git merge-base exited with code ${mb.status}: ${stderr}\n${hint}`);
 }
 
+const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+
 /**
- * parse-diff has already stripped the a/ b/ prefixes, and git prints repo-relative posix paths,
- * so the path is used as-is. (normalizePath would strip a second "a/" or "b/", mangling files
- * under a real top-level a/ or b/ directory.)
+ * Decode the escapes in a path that git quoted. Even with core.quotePath=false, git quotes a path
+ * that contains a double quote, a backslash or a control character ("a/qu\"ote.js"), and
+ * parse-diff removes the quotes but keeps the escapes. A path git didn't quote has no backslash, so
+ * a path without one is returned as it is. Octal escapes (\303\274) are UTF-8 bytes.
+ */
+export function unquoteGitPath (raw: string): string {
+  if (!raw.includes('\\')) return raw;
+  const bytes: number[] = [];
+  // By code point, so that characters outside the BMP (emoji) stay whole.
+  const chars = Array.from(raw);
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ch === '\\' && i + 1 < chars.length) {
+      const next = chars[i + 1];
+      const octal = /^[0-3][0-7]{2}/.exec(chars.slice(i + 1, i + 4).join(''));
+      if (octal !== null) {
+        bytes.push(parseInt(octal[0], 8));
+        i += 3;
+        continue;
+      }
+      if (C_ESCAPES[next] !== undefined) {
+        bytes.push(C_ESCAPES[next]);
+        i += 1;
+        continue;
+      }
+    }
+    bytes.push(...Buffer.from(ch, 'utf8'));
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+/**
+ * parse-diff has already stripped the a/ b/ prefixes and the quotes, and git prints repo-relative
+ * posix paths, so only the escapes of a quoted path are decoded. (normalizePath would strip a second
+ * "a/" or "b/", mangling files under a real top-level a/ or b/ directory.)
  */
 function toPath (raw: string | undefined): string | null {
-  return raw && raw !== '/dev/null' ? raw : null;
+  return raw && raw !== '/dev/null' ? unquoteGitPath(raw) : null;
 }
 
 function parseGitDiff (diffOutput: string): ParsedFile[] {
@@ -199,8 +277,19 @@ function toFileDiffs (files: ParsedFile[]): FileDiff[] {
   return result;
 }
 
-function runChangesDiff (revs: string[], cwd: string | undefined, hint?: string): FileDiff[] {
-  return toFileDiffs(parseGitDiff(runGit(changesDiffArgs(revs), cwd, 'git diff', hint)));
+function runChangesDiff (revs: string[], cwd: string | undefined, extra: string[]): FileDiff[] {
+  return toFileDiffs(parseGitDiff(runGit(changesDiffArgs(revs, extra), cwd, 'git diff')));
+}
+
+/**
+ * The added lines of a unified diff given as text, for example from `git diff` saved to a file
+ * (Python diff-cover: --diff-file). Line numbers are those of the new side of the diff, so they
+ * match the files on disk when the diff ends at the working tree, as `git diff main` does. Deleted
+ * files are skipped. Paths are taken as repo-relative, with the a/ and b/ prefixes git adds.
+ */
+export function parseDiffText (diffText: string): FileDiff[] {
+  // A diff saved on Windows can have CRLF line endings, which parse-diff would keep in paths.
+  return toFileDiffs(parseGitDiff(diffText.replace(/\r\n/g, '\n')));
 }
 
 function runMappingDiff (revs: string[], cwd: string | undefined): ParsedFile[] {
@@ -379,21 +468,21 @@ export function getGitDiff (
   rangeNotation: RangeNotation = '...',
   options: GitDiffOptions = {}
 ): FileDiff[] {
-  const { ignoreStaged = false, ignoreUnstaged = false, includeUntracked = false, cwd } = options;
-  const hint = fetchHint(compareRef);
+  const { ignoreStaged = false, ignoreUnstaged = false, includeUntracked = false, ignoreWhitespace = false, cwd } = options;
   const base = resolveDiffBase(compareRef, rangeNotation, cwd);
+  const extra = ignoreWhitespace ? IGNORE_WHITESPACE_FLAGS : [];
 
   let result: FileDiff[];
   if (!ignoreStaged && !ignoreUnstaged) {
-    result = runChangesDiff([base], cwd, hint);
+    result = runChangesDiff([base], cwd, extra);
   } else if (!ignoreStaged && ignoreUnstaged) {
-    result = runChangesDiff(['--cached', base], cwd, hint);
+    result = runChangesDiff(['--cached', base], cwd, extra);
     if (result.length > 0) result = mapToWorktree(result, runMappingDiff([], cwd));
   } else if (ignoreStaged && ignoreUnstaged) {
-    result = runChangesDiff([base, 'HEAD'], cwd, hint);
+    result = runChangesDiff([base, 'HEAD'], cwd, extra);
     if (result.length > 0) result = mapToWorktree(result, runMappingDiff(['HEAD'], cwd));
   } else {
-    result = runChangesDiff([base], cwd, hint);
+    result = runChangesDiff([base], cwd, extra);
     // diff.renames=true so a staged `git mv` is not treated as a staged rewrite of every line.
     const staged = toFileDiffs(runMappingDiff(['--cached', 'HEAD'], cwd));
     if (result.length > 0 && staged.length > 0) {

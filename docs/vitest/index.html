@@ -95,7 +95,8 @@ export default defineConfig({
 }</code></pre>
 
     <h2 id="branches">Branch coverage</h2>
-    <p>Both Vitest providers include branch data in the lcov report. diff-cover-js reports branch coverage on the changed lines as a separate figure and lists the lines with untaken branches. <code>--fail-under</code> applies to line coverage only.</p>
+    <p>Both Vitest providers include branch data in the lcov report. diff-cover-js reports branch coverage on the changed lines as a separate figure and lists the lines with untaken branches. <code>--fail-under</code> applies to line coverage; add <code>--fail-under-branch 70</code> to also fail when branch coverage on the changed lines is below 70%.</p>
+    <p>From 0.6.0, with the istanbul provider, and with the v8 provider from Vitest 4, the first line of a function that no test calls counts as uncovered: they write only a function record for that line, which 0.5.0 skipped. With Vitest 3's v8 provider, lines are counted as in 0.5.0. To count lines as 0.5.0 did, for example to keep a threshold you set on 0.5.0, pass <code>--legacy-line-counting</code>.</p>
 
     <h2 id="workspaces">Monorepos and Vitest projects</h2>
     <p>Vitest writes the <code>SF:</code> paths in lcov relative to the directory it ran in, while the git diff names files from the repository root. When you run Vitest inside <code>packages/web</code>, it writes <code>SF:src/foo.ts</code>, but the diff calls the file <code>packages/web/src/foo.ts</code>.</p>
@@ -104,8 +105,13 @@ export default defineConfig({
 npx diff-cover-js --lcov packages/web/coverage/lcov.info --compare-branch origin/main</code></pre>
     <p>If the lcov file is somewhere else, for example a downloaded CI artifact, name the directory with <code>--lcov-root packages/web</code>. Absolute <code>SF:</code> paths are converted to repository-relative ones, as before.</p>
     <p>Up to 0.3.1, relative paths were always read from the repository root. Inside a package the paths didn't match, the changed files were <strong>left out of the total</strong>, and the result was 100%. After upgrading, such a setup reports the real figure, so a <code>--fail-under</code> check that used to pass can fail.</p>
-    <p>Each run reads one lcov file, and all its relative paths must start from the same directory. To check every package in one run, use one of the two setups below.</p>
-    <h3>Run Vitest once from the repository root</h3>
+    <p>To check every package in one run, use one of the setups below.</p>
+    <h3>Pass every package's lcov file</h3>
+    <p>From 0.6.0, <code>--lcov</code> takes several files, or a glob that your shell expands. Each file's paths are matched to the repository on their own, and coverage for the same file is added together:</p>
+<pre><code>npx diff-cover-js --lcov packages/*/coverage/lcov.info --compare-branch origin/main</code></pre>
+    <p>bash and zsh expand the <code>*</code>. cmd, PowerShell and the config file's <code>lcov</code> don't, so there list each file: <code>--lcov packages/web/coverage/lcov.info packages/api/coverage/lcov.info</code>.</p>
+    <p>A file that holds no coverage data gets a warning, so a package whose tests didn't run doesn't go unnoticed.</p>
+    <h3>Or run Vitest once from the repository root</h3>
     <p>List your packages under <code>test.projects</code> in a root config. Vitest then writes one lcov report with paths relative to the root:</p>
 <pre><code>// vitest.config.ts at the repository root
 import { defineConfig } from 'vitest/config';

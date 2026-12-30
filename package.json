@@ -1,6 +1,6 @@
 {
   "name": "diff-cover-js",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Diff coverage for JavaScript/TypeScript: line and branch coverage on changed lines only (patch coverage). Node.js alternative to Python diff-cover.",
   "license": "MIT",
   "author": {
@@ -58,11 +58,12 @@
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
+    "@vitest/coverage-v8": "^3.2.7",
     "ts-node": "^10.9.0",
     "typescript": "^5.0.0",
     "vitest": "^3.2.7"
   },
   "engines": {
-    "node": ">=16.0.0"
+    "node": ">=18.0.0"
   }
 }

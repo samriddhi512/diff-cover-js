@@ -62,7 +62,8 @@ describe('strict mode reads the working tree by default', () => {
     const result = calculateDiffCoverage(
       [diffFor(fixtureRel, [1, 2, 3])],
       new Map<string, LcovFileCoverage>(),
-      { strict: true },
+      // The fixture is under test/, which the default excludes leave out.
+      { strict: true, noDefaultExcludes: true },
     );
 
     expect(result.files[0].uncoveredLineNumbers).toEqual([1]);
@@ -253,10 +254,32 @@ describe('printReport with a result built by hand in the 0.2.0 shape (no branch 
     } as unknown as ReturnType<typeof calculateDiffCoverage>;
 
     expect(() => printReport(legacy)).not.toThrow();
+    // The Markdown and HTML reports have no branch lines either, and no "undefined".
+    for (const report of [generateMarkdownReport(legacy, 'main'), generateHtmlReport(legacy, 'main')]) {
+      expect(report).not.toContain('undefined');
+      expect(report).not.toContain('Branch coverage');
+    }
 
     const output = logs.join('\n');
     expect(output).toContain('100% diff coverage');
     expect(output).not.toContain('branch coverage');
     expect(output).not.toContain('undefined');
+  });
+});
+
+describe('reports with --minimum-change', () => {
+  // 1 of 2 coverable changed lines covered: 50%.
+  const lcov = new Map<string, LcovFileCoverage>([['a.js', { filePath: 'a.js', lines: new Map([[1, 1], [2, 0]]) }]]);
+  const result = calculateDiffCoverage([{ filePath: 'a.js', addedLines: new Set([1, 2]), isNew: false }], lcov, { readSource: () => null });
+
+  it('say that the thresholds do not apply when fewer coverable lines changed, as the CLI passes', () => {
+    const markdown = generateMarkdownReport(result, 'main', { failUnder: 80, minimumChange: 5 });
+    expect(markdown).toContain("the 80% threshold doesn't apply: fewer coverable lines changed than --minimum-change");
+    expect(markdown).not.toContain('below the 80% threshold');
+  });
+
+  it('compare with the thresholds when enough lines changed', () => {
+    expect(generateMarkdownReport(result, 'main', { failUnder: 80, minimumChange: 2 })).toContain('❌ below the 80% threshold');
+    expect(generateMarkdownReport(result, 'main', { failUnder: 80 })).toContain('❌ below the 80% threshold');
   });
 });

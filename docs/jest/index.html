@@ -85,7 +85,8 @@ npm run test:coverage &amp;&amp; npm run coverage:diff</code></pre>
     <p>Pass <code>--ignore-staged --ignore-unstaged</code> to count only committed changes, or <code>--include-untracked</code> to count new files you haven't added yet.</p>
 
     <h2 id="branches">Branch coverage on changed lines</h2>
-    <p>Jest writes branch data (<code>BRDA</code> records) to lcov by default. diff-cover-js uses it to report branch coverage for the changed lines as a separate figure, and lists the lines where a branch was never taken, such as an <code>if</code> without a test for its <code>else</code>. <code>--fail-under</code> applies to line coverage only.</p>
+    <p>Jest writes branch data (<code>BRDA</code> records) to lcov by default. diff-cover-js uses it to report branch coverage for the changed lines as a separate figure, and lists the lines where a branch was never taken, such as an <code>if</code> without a test for its <code>else</code>. <code>--fail-under</code> applies to line coverage; add <code>--fail-under-branch 70</code> to also fail when branch coverage on the changed lines is below 70%.</p>
+    <p>From 0.6.0, the first line of a function or method that no test calls counts as uncovered: Jest writes only a function record for that line, which 0.5.0 skipped. To count lines as 0.5.0 did, for example to keep a threshold you set on 0.5.0, pass <code>--legacy-line-counting</code>.</p>
 
     <h2 id="multi-project">Jest multi-project and sharded runs</h2>
     <p>With Jest <code>projects</code> or <code>--shard</code>, the same source file can appear in several lcov blocks, or you may concatenate several lcov files. diff-cover-js merges blocks for the same file by adding their hit counts, as the <code>lcov</code> tool does, so a line covered in any project counts as covered.</p>
@@ -93,7 +94,7 @@ npm run test:coverage &amp;&amp; npm run coverage:diff</code></pre>
 npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main</code></pre>
 
     <h2 id="excludes">Test files are excluded by default</h2>
-    <p>Changes to <code>*.test.*</code>, <code>*.spec.*</code>, <code>__tests__/</code>, <code>__mocks__/</code> and <code>*.d.ts</code> don't count. Add more patterns with <code>--exclude 'src/generated/**'</code>, or turn the defaults off with <code>--no-default-excludes</code>.</p>
+    <p>Changes to <code>*.test.*</code>, <code>*.spec.*</code>, <code>__tests__/</code>, <code>__mocks__/</code>, <code>*.stories.*</code>, <code>*.d.ts</code>, test setup files and the <code>test/</code>, <code>tests/</code>, <code>e2e/</code>, <code>cypress/</code> and <code>playwright/</code> folders at the repository root or in a <code>packages/*</code> package don't count. Add more patterns with <code>--exclude 'src/generated/**'</code>, or turn the defaults off with <code>--no-default-excludes</code>.</p>
 
     <h2 id="reports">Reports for pull requests</h2>
 <pre><code>npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main \

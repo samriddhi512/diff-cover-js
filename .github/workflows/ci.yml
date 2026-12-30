@@ -17,7 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [22, 24]
+        # The test tools (Vite 7) need Node 20.19 or later; the package job below checks Node 18.
+        node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -27,3 +28,72 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
+
+  # Install the package as users get it, from the packed tarball, and run it on every supported
+  # Node version. This catches files missing from "files", a broken bin entry, and syntax or APIs
+  # that the oldest supported Node doesn't have.
+  package:
+    name: Packed package on Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 20, 22, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      # dist/ isn't committed and npm pack doesn't build it (prepublishOnly runs only on publish).
+      - run: npm run build
+      - run: npm pack
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the tarball and run it on a small repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="$PWD/$(ls diff-cover-js-*.tgz)"
+          work="$RUNNER_TEMP/smoke"
+          mkdir -p "$work" && cd "$work"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$tarball"
+          npx diff-cover-js --version
+          git init -q -b main
+          git -c user.email=ci@example.com -c user.name=CI commit -q --allow-empty -m base
+          printf 'function f(a) {\n  return a;\n}\nfunction g() {}\nmodule.exports = { f, g };\n' > f.js
+          git add f.js
+          git -c user.email=ci@example.com -c user.name=CI commit -q -m change
+          printf 'SF:f.js\nFN:1,f\nFN:4,g\nFNDA:1,f\nFNDA:0,g\nDA:2,1\nDA:5,1\nend_of_record\n' > lcov.info
+          # f is called, g is not: 3 of 4 changed lines covered.
+          npx diff-cover-js --lcov lcov.info --compare-branch HEAD~1 --format json:report.json -q
+          node -e "const r = require('./report.json'); if (r.totalPercentCovered !== 75) { console.error(r); process.exit(1); }"
+          # And the threshold fails as it should.
+          if npx diff-cover-js --lcov lcov.info --compare-branch HEAD~1 --fail-under 80 -q; then
+            echo "expected --fail-under 80 to fail"; exit 1
+          fi
+
+  # Run diff-cover-js on its own pull requests: the changed lines get annotations, and the
+  # report goes to the job summary. It only reports, because the CLI's own code runs in child
+  # processes in the tests, where the coverage tool doesn't see it.
+  diff-coverage:
+    name: Diff coverage of this pull request
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - run: npx vitest run --coverage --coverage.reporter=lcov
+      - name: Report diff coverage
+        run: |
+          # No --compare-branch: on a pull request it defaults to origin/$GITHUB_BASE_REF.
+          node dist/cli.js --lcov coverage/lcov.info --format github-annotations,markdown:diff-cover.md
+          cat diff-cover.md >> "$GITHUB_STEP_SUMMARY"

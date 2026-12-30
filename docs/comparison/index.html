@@ -72,7 +72,7 @@
         <tbody>
           <tr>
             <th scope="row">Runs on</th>
-            <td>Node.js ≥ 16</td>
+            <td>Node.js ≥ 18</td>
             <td>Node.js or Bun</td>
             <td>Node.js</td>
             <td>Python</td>
@@ -86,10 +86,10 @@
           </tr>
           <tr>
             <th scope="row">How it gets the diff</th>
-            <td>Runs git</td>
+            <td>Runs git, or reads a saved diff (<code>--diff-file</code>, <code>-</code> for standard input)</td>
             <td>Runs git</td>
             <td>Reads a unified diff piped in (git, Mercurial, others)</td>
-            <td>Runs git</td>
+            <td>Runs git, or reads a saved diff (<code>--diff-file</code>)</td>
           </tr>
           <tr>
             <th scope="row">Staged, unstaged, untracked changes</th>
@@ -100,24 +100,24 @@
           </tr>
           <tr>
             <th scope="row">Fail threshold</th>
-            <td>Line coverage (<code>--fail-under</code>)</td>
+            <td>Line coverage (<code>--fail-under</code>) and branch coverage (<code>--fail-under-branch</code>), compared exactly</td>
             <td><code>--fail-under</code></td>
             <td>Separate line, branch and function thresholds (each 80% by default)</td>
             <td><code>--fail-under</code></td>
           </tr>
           <tr>
             <th scope="row">Branch coverage on changed lines</th>
-            <td>Separate figure in console and JSON, with lines that have untaken branches</td>
+            <td>Separate figure in every report, with lines that have untaken branches, and its own threshold</td>
             <td class="muted">Not documented</td>
             <td>Yes, with its own threshold</td>
             <td>For Cobertura (<code>--branch-coverage</code>); lcov branch data only adjusts line coverage</td>
           </tr>
           <tr>
             <th scope="row">Report formats</th>
-            <td>Console, HTML, JSON, Markdown</td>
+            <td>Console, HTML, JSON, Markdown, GitHub annotations</td>
             <td>Console, HTML, JSON</td>
             <td>Console</td>
-            <td>Console, HTML, JSON, Markdown</td>
+            <td>Console, HTML, JSON, Markdown, GitHub annotations</td>
           </tr>
           <tr>
             <th scope="row">Config file</th>
@@ -135,7 +135,7 @@
           </tr>
           <tr>
             <th scope="row">Merges repeated lcov entries for one file</th>
-            <td>Yes, adds hit counts (Jest projects, shards, mixed absolute/relative paths)</td>
+            <td>Yes, adds hit counts (Jest projects, shards, mixed absolute/relative paths), also across several <code>--lcov</code> files</td>
             <td class="muted">Not documented</td>
             <td>Merges multiple report files</td>
             <td class="muted">Not documented</td>
@@ -156,7 +156,7 @@
           </tr>
           <tr>
             <th scope="row">Latest release</th>
-            <td>0.5.0, Dec 2026</td>
+            <td>0.6.0, Dec 2026</td>
             <td>2.0.5, Jan 2026</td>
             <td>1.5.3, Apr 2022</td>
             <td>Maintained since 2013</td>
@@ -166,7 +166,7 @@
     </div>
 
     <h2 id="diff-cover-js">diff-cover-js</h2>
-    <p>A Node.js tool built for the lcov reports the JavaScript ecosystem already produces. It reports line and branch coverage for the lines a branch adds, skips test files and type declarations by default, and writes Markdown for pull requests and JSON for bots. Line numbers always refer to the file as it is on disk, even when committed, staged and unstaged changes touch the same file. It reads lcov only; Cobertura XML isn't planned.</p>
+    <p>A Node.js tool built for the lcov reports the JavaScript ecosystem already produces. It reports line and branch coverage for the lines a branch adds, skips test files and type declarations by default, and writes Markdown for pull requests, GitHub annotations for the diff view and JSON for bots. Line numbers always refer to the file as it is on disk, even when committed, staged and unstaged changes touch the same file. It reads lcov only; Cobertura XML isn't planned.</p>
     <p><a href="/diff-cover-js/">Overview</a> · <a href="/diff-cover-js/jest/">Jest guide</a> · <a href="/diff-cover-js/vitest/">Vitest guide</a> · <a href="https://www.npmjs.com/package/diff-cover-js">npm</a></p>
 
     <h2 id="diff-cover-npm">diff-cover (npm)</h2>

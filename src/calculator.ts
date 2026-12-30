@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { FileDiff } from './git-diff';
-import { LcovFileCoverage, mergeLcovCoverage } from './lcov-parser';
+import { LcovFileCoverage, LineBranches, mergeLcovCoverage } from './lcov-parser';
 import { toRepoRelativePath, findRepoRoot } from './path-utils';
 
 export interface FileStats {
@@ -98,16 +98,71 @@ export function nonCodeLineNumbers (source: string): Set<number> {
 }
 
 /**
+ * Line numbers (1-based) that have no code of their own in `source`: blank and comment-only lines
+ * (see nonCodeLineNumbers), and lines with only closing or opening brackets and punctuation, such
+ * as `}`, `});` or `],`.
+ *
+ * Istanbul (Jest, Vitest) never writes a DA record for these lines. c8 and `node --test` write one
+ * for every line of a function that ran, so without this a comment or a closing brace would count
+ * as a covered line and raise the result.
+ */
+export function linesWithoutCode (source: string): Set<number> {
+  const result = nonCodeLineNumbers(source);
+  const lines = source.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (/^[\s{}()[\];,]+$/.test(lines[i])) result.add(i + 1);
+  }
+  return result;
+}
+
+/**
  * Reads the file from the working tree, not from the compared ref. Diff line numbers refer to the
  * new side of the diff, so if the file was edited after the diff was made, the skipped lines can be
  * wrong. This is the normal case in CI and for local runs; it only matters when comparing an old ref.
  */
-function defaultReadSource (filePath: string): string | null {
-  try {
-    return fs.readFileSync(`${findRepoRoot()}/${filePath}`, 'utf8');
-  } catch {
-    return null;
+function readSourceFrom (repoRoot: string): (filePath: string) => string | null {
+  return filePath => {
+    try {
+      return fs.readFileSync(`${repoRoot}/${filePath}`, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+}
+
+/**
+ * Whether the lcov records for a file come from V8 (c8, node --test, Vitest 3's v8 provider) rather
+ * than Istanbul (Jest, Vitest's istanbul provider, nyc). V8 tools write a DA record for every line
+ * of code that ran or didn't, so they have one on a blank or comment line or a line with only
+ * closing brackets, such as `}`. Istanbul writes DA records only where a statement starts, which
+ * is never such a line. (A statement can start on a line with only `(` or `[`, so those don't count.)
+ *
+ * A V8 file has a DA record on every line of code, so a line with only a function or branch
+ * record is one that an ignore comment (`/* node:coverage ignore *\/`, `/* v8 ignore *\/`) took out.
+ * If a line starting with /* inside a string is taken for a comment, an Istanbul file can be taken
+ * for a V8 file: then its lines are counted as 0.5.0 counted them, never fewer.
+ */
+function looksLikeV8Coverage (coverage: LcovFileCoverage, source: string): boolean {
+  const noCode = nonCodeLineNumbers(source);
+  const lines = source.split('\n');
+  for (const lineNum of coverage.lines.keys()) {
+    if (noCode.has(lineNum)) return true;
+    const text = lines[lineNum - 1];
+    if (text !== undefined && /^[\s})\];,]+$/.test(text)) return true;
   }
+  return false;
+}
+
+/** Whether any branch block on the line has two or more branches. Keys are `${block}:${branch}`. */
+function hasMultiBranchBlock (lineBranches: LineBranches): boolean {
+  const perBlock = new Map<string, number>();
+  for (const key of lineBranches.keys()) {
+    const block = key.slice(0, key.lastIndexOf(':'));
+    const n = (perBlock.get(block) ?? 0) + 1;
+    if (n > 1) return true;
+    perBlock.set(block, n);
+  }
+  return false;
 }
 
 /** Copy coverage so merging never mutates the caller's data. */
@@ -119,6 +174,7 @@ function copyCoverage (coverage: LcovFileCoverage): LcovFileCoverage {
       copy.branches.set(line, new Map(branches));
     }
   }
+  if (coverage.functions !== undefined) copy.functions = new Map(coverage.functions);
   return copy;
 }
 
@@ -192,9 +248,21 @@ function globToRegex (pattern: string): RegExp {
 /**
  * Compile glob patterns once into a test for repo-relative paths: true when the path matches at
  * least one of them. This is how include and exclude patterns are matched.
+ *
+ * A pattern with no / matches the file name in any directory, as in .gitignore: '*.gen.ts' is
+ * '**\/*.gen.ts', and 'setup.js' matches 'packages/app/setup.js'. A pattern with a / is matched
+ * against the whole path from the repo root. A leading / or ./ also anchors the pattern at the
+ * repo root: '/index.ts' and './index.ts' match only the index.ts at the root.
  */
 export function globMatcher (patterns: string[]): (filePath: string) => boolean {
-  const compiled = patterns.flatMap(expandBraces).map(globToRegex);
+  const compiled = patterns
+    .flatMap(expandBraces)
+    .map(p => {
+      if (p.startsWith('./')) return p.slice(2);
+      if (p.startsWith('/')) return p.slice(1);
+      return p.includes('/') ? p : `**/${p}`;
+    })
+    .map(globToRegex);
   return filePath => compiled.some(re => re.test(filePath));
 }
 
@@ -237,9 +305,32 @@ export const DEFAULT_EXCLUDES = [
   '**/*.spec.cts',
   '**/__tests__/**',
   '**/__mocks__/**',
+  '**/__fixtures__/**',
   '**/*.d.ts',
   '**/*.d.mts',
   '**/*.d.cts',
+  // Test folders, only at the repo root and in each packages/* package: test/, tests/ and cypress/
+  // as in Vitest's default coverage.exclude, and e2e/ and playwright/, where Playwright tests
+  // usually are. A folder with one of these names deeper down (packages/e2e/src/) can hold source code.
+  'test/**',
+  'tests/**',
+  'e2e/**',
+  'cypress/**',
+  'playwright/**',
+  'packages/*/test/**',
+  'packages/*/tests/**',
+  'packages/*/e2e/**',
+  'packages/*/cypress/**',
+  'packages/*/playwright/**',
+  // Other test files and test setup.
+  '**/*.cy.*',
+  '**/*.stories.*',
+  '**/*.test-d.*',
+  '**/*.spec-d.*',
+  '**/*.bench.*',
+  '**/*.benchmark.*',
+  '**/{vitest,jest}.setup.*',
+  '**/setupTests.*',
 ];
 
 export interface CalculatorOptions {
@@ -257,15 +348,49 @@ export interface CalculatorOptions {
   /** Additional glob patterns to exclude from the diff analysis */
   exclude?: string[];
   /**
-   * When true, the built-in DEFAULT_EXCLUDES (test/spec/.d.ts files) are not applied.
+   * When true, the built-in DEFAULT_EXCLUDES (test files and folders, stories, .d.ts files) are not applied.
    * Only the patterns in `exclude` are used.
    */
   noDefaultExcludes?: boolean;
   /**
-   * Returns the source text of a repo-relative file, or null if it can't be read.
-   * Used in strict mode to skip blank and comment lines. Defaults to reading from the repo root.
+   * Count lines as 0.5.0 did: on a file in the lcov report only lines with a DA record count, and
+   * in strict mode a file missing from it skips only blank and comment lines, not bracket-only ones.
+   */
+  legacyLineCounting?: boolean;
+  /**
+   * Returns the source text of a repo-relative file, or null if it can't be read. Defaults to
+   * reading from the repo root. Used for every changed file in the lcov report, to tell V8 output
+   * from Istanbul's (see looksLikeV8Coverage); with null, the file is counted as Istanbul output.
+   * In strict mode, also used to skip the lines with no code (blank, comment and bracket-only lines,
+   * see linesWithoutCode) in a file missing from the lcov report; with null, every changed line counts.
    */
   readSource?: (filePath: string) => string | null;
+  /**
+   * A directory in the repository the diff comes from, used to make absolute lcov paths
+   * repo-relative and to read sources. Defaults to the current directory. Pass the same `cwd` as to
+   * getGitDiff() when the repository isn't the current directory.
+   */
+  cwd?: string;
+}
+
+/**
+ * Whether `covered` out of `total` reaches `percent`, compared exactly: 161 of 200 lines (80.5%)
+ * meets 80.5, although the reports show the percentage rounded down (80%). Nothing to cover meets
+ * any threshold.
+ */
+export function meetsThreshold (covered: number, total: number, percent: number): boolean {
+  // In whole numbers, with the threshold to 6 decimals: percent * total has a rounding error
+  // (64.4 * 250 is 16100.000000000002), which would fail 161 of 250 lines (exactly 64.4%).
+  return total === 0 || covered * 100 * 1e6 >= Math.round(percent * 1e6) * total;
+}
+
+/**
+ * `covered` out of `total` as a whole percentage, rounded down as diff-cover's int() does: 79.9% → 79,
+ * so --fail-under 80 fails. Multiplied before dividing, so the division is the only rounding:
+ * (57 / 100) * 100 is 56.99999999999999, which rounded down to 56.
+ */
+export function floorPercent (covered: number, total: number): number {
+  return Math.floor((covered * 100) / total);
 }
 
 export function calculateDiffCoverage (
@@ -273,7 +398,8 @@ export function calculateDiffCoverage (
   lcovData: Map<string, LcovFileCoverage>,
   options: CalculatorOptions = {}
 ): DiffCoverageResult {
-  const readSource = options.readSource ?? defaultReadSource;
+  const repoRoot = findRepoRoot(options.cwd);
+  const readSource = options.readSource ?? readSourceFrom(repoRoot);
   const rawPatterns = options.noDefaultExcludes
     ? [...(options.exclude ?? [])]
     : [...DEFAULT_EXCLUDES, ...(options.exclude ?? [])];
@@ -287,7 +413,7 @@ export function calculateDiffCoverage (
   // merging so the caller's lcovData is never mutated.
   const normalizedLcov = new Map<string, LcovFileCoverage>();
   for (const [filePath, coverage] of lcovData) {
-    const key = toRepoRelativePath(filePath);
+    const key = toRepoRelativePath(filePath, repoRoot);
     const existing = normalizedLcov.get(key);
     if (existing === undefined) {
       normalizedLcov.set(key, copyCoverage(coverage));
@@ -327,7 +453,8 @@ export function calculateDiffCoverage (
         // No lcov data for this file, so we can't tell executable lines from blank/comment ones.
         // Read the source and skip non-code lines. If it can't be read, every added line counts.
         const source = readSource(diff.filePath);
-        const skip = source === null ? new Set<number>() : nonCodeLineNumbers(source);
+        const skip = source === null ? new Set<number>()
+          : options.legacyLineCounting === true ? nonCodeLineNumbers(source) : linesWithoutCode(source);
         const lines = Array.from(diff.addedLines).filter(n => !skip.has(n)).sort((a, b) => a - b);
         files.push({
           filePath: diff.filePath,
@@ -360,10 +487,17 @@ export function calculateDiffCoverage (
     let fileCoveredBranches = 0;
     const partialBranchLines: number[] = [];
 
-    for (const lineNum of diff.addedLines) {
-      const hitCount = coverage.lines.get(lineNum);
+    // Lines with only a function or branch record count only in Istanbul output (see below), and
+    // not with legacyLineCounting. If the source can't be read, the records are taken as Istanbul's.
+    let countRecordOnlyLines = options.legacyLineCounting !== true;
+    if (countRecordOnlyLines) {
+      const source = readSource(diff.filePath);
+      if (source !== null && looksLikeV8Coverage(coverage, source)) countRecordOnlyLines = false;
+    }
 
-      // Branch data is counted on added lines regardless of line hit counts.
+    for (const lineNum of diff.addedLines) {
+      // Branch data is counted on every added line, regardless of line hit counts, also on a line
+      // with no code of its own: c8 puts the branch for the code after an `if` block on its `}` line.
       const lineBranches = coverage.branches?.get(lineNum);
       if (lineBranches !== undefined && lineBranches.size > 0) {
         let takenHere = 0;
@@ -375,12 +509,42 @@ export function calculateDiffCoverage (
         if (takenHere < lineBranches.size) partialBranchLines.push(lineNum);
       }
 
-      if (hitCount === undefined) {
-        // Not in lcov = blank line / comment / import istanbul skips → not executable
+      // A line with a DA record is decided by it alone, as in 0.5.0, and is never skipped: not
+      // for looking like a comment or a bracket. Istanbul puts a statement's only DA record on the
+      // line it starts on, which can hold only `(` or `[`, and a line starting with /* inside a
+      // string isn't a comment. So the rules below only add lines to what 0.5.0 counted.
+      const hitCount = coverage.lines.get(lineNum);
+      if (hitCount !== undefined) {
+        coverable++;
+        if (hitCount > 0) {
+          covered++;
+          coveredLineNumbers.push(lineNum);
+        } else {
+          uncoveredLineNumbers.push(lineNum);
+        }
         continue;
       }
+      if (!countRecordOnlyLines) continue;
+
+      // Istanbul (Jest, Vitest) writes no DA record for some lines that still run code: a ternary
+      // inside a multi-line object or array, a function declaration or method. Those lines only
+      // have branch or function records. The line ran if one of its branches was taken or a
+      // function starting on it was called. An untaken branch on a line that ran is already
+      // counted in branch coverage, so it doesn't make the line uncovered.
+      //
+      // A block with a single branch is a default parameter. Its count says whether the default
+      // was used, not whether the line ran (Istanbul writes 0 when every call passes the argument,
+      // V8 writes 1), so on its own it doesn't make the line measurable.
+      const functionCalls = coverage.functions?.get(lineNum);
+      const hasBranches = lineBranches !== undefined && lineBranches.size > 0;
+      if (functionCalls === undefined && !(hasBranches && hasMultiBranchBlock(lineBranches))) {
+        // No usable record = blank line / comment / import istanbul skips → not executable
+        continue;
+      }
+      const ran = (functionCalls ?? 0) > 0 ||
+        (hasBranches && [...lineBranches.values()].some(taken => taken !== null && taken > 0));
       coverable++;
-      if (hitCount > 0) {
+      if (ran) {
         covered++;
         coveredLineNumbers.push(lineNum);
       } else {
@@ -392,14 +556,8 @@ export function calculateDiffCoverage (
     uncoveredLineNumbers.sort((a, b) => a - b);
     partialBranchLines.sort((a, b) => a - b);
 
-    // Floor to match diff-cover's int() truncation behavior.
-    // Example: 79.9% → 79 (not 80), so --fail-under 80 correctly fails.
-    const coveragePercent = coverable === 0
-      ? 100
-      : Math.floor((covered / coverable) * 100);
-    const branchPercent = fileBranches === 0
-      ? null
-      : Math.floor((fileCoveredBranches / fileBranches) * 100);
+    const coveragePercent = coverable === 0 ? 100 : floorPercent(covered, coverable);
+    const branchPercent = fileBranches === 0 ? null : floorPercent(fileCoveredBranches, fileBranches);
 
     files.push({
       filePath: diff.filePath,
@@ -423,12 +581,8 @@ export function calculateDiffCoverage (
     totalCoveredBranches += fileCoveredBranches;
   }
 
-  const overallPercent = totalCoverable === 0
-    ? 100
-    : Math.floor((totalCovered / totalCoverable) * 100);
-  const overallBranchPercent = totalBranches === 0
-    ? null
-    : Math.floor((totalCoveredBranches / totalBranches) * 100);
+  const overallPercent = totalCoverable === 0 ? 100 : floorPercent(totalCovered, totalCoverable);
+  const overallBranchPercent = totalBranches === 0 ? null : floorPercent(totalCoveredBranches, totalBranches);
 
   return {
     files,

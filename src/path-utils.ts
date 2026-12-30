@@ -1,23 +1,49 @@
+import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
 
 // Module-level cache — findRepoRoot() is called once per toRepoRelativePath() call,
 // which happens for every LCOV entry. Cache avoids spawning hundreds of subprocesses.
 let _repoRoot: string | null = null;
+const _repoRootByDir = new Map<string, string>();
 
 export function clearRepoRootCache (): void {
   _repoRoot = null;
+  _repoRootByDir.clear();
 }
 
-export function findRepoRoot (): string {
-  if (_repoRoot !== null) return _repoRoot;
+/**
+ * The root of the git repository that contains `cwd` (default: the current directory), or `cwd`
+ * itself outside a repository. Cached: without `cwd`, the first answer is kept even if the process
+ * changes directory later.
+ */
+export function findRepoRoot (cwd?: string): string {
+  if (cwd === undefined && _repoRoot !== null) return _repoRoot;
+  const dir = cwd === undefined ? process.cwd() : path.resolve(cwd);
+  if (cwd !== undefined) {
+    const cached = _repoRootByDir.get(dir);
+    if (cached !== undefined) return cached;
+  }
 
-  const proc = spawnSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' });
-  _repoRoot = proc.status === 0 && proc.stdout
-    ? proc.stdout.trim()
-    : process.cwd();
+  const proc = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8' });
+  const root = proc.status === 0 && proc.stdout ? proc.stdout.trim() : dir;
 
-  return _repoRoot;
+  if (cwd === undefined) _repoRoot = root;
+  else _repoRootByDir.set(dir, root);
+  return root;
+}
+
+function realPathOrSelf (p: string): string {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
+
+/** Whether a path.relative() result points outside the directory it was taken from. */
+function isOutside (rel: string): boolean {
+  return rel === '..' || rel.startsWith('../') || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
 }
 
 /**
@@ -47,7 +73,14 @@ export function toRepoRelativePath (filePath: string, repoRoot?: string): string
   // Strip absolute path to relative
   if (path.isAbsolute(p)) {
     const root = repoRoot ?? findRepoRoot();
-    p = path.relative(root, p);
+    let rel = path.relative(root, p);
+    if (isOutside(rel)) {
+      // The same directory spelled two ways: through a symlink (/tmp and /private/tmp on macOS),
+      // or with a Windows 8.3 short name. git reports the root in canonical form.
+      const canonical = path.relative(realPathOrSelf(root), realPathOrSelf(p));
+      if (!isOutside(canonical)) rel = canonical;
+    }
+    p = rel;
   }
 
   // Strip leading ./

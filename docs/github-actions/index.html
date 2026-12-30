@@ -73,9 +73,9 @@ jobs:
         run: >
           npx diff-cover-js
           --lcov coverage/lcov.info
-          --compare-branch origin/${{ github.base_ref }}
+          --compare-branch "origin/$GITHUB_BASE_REF"
           --fail-under 80
-          --format markdown:diff-cover.md
+          --format github-annotations,markdown:diff-cover.md
 
       - name: Add report to job summary
         if: always() &amp;&amp; hashFiles('diff-cover.md') != ''
@@ -85,9 +85,10 @@ jobs:
     <h2 id="how">How it works</h2>
     <ul>
       <li><strong><code>fetch-depth: 0</code></strong> fetches the full history. diff-cover-js runs <code>git merge-base</code> between the base branch and <code>HEAD</code>, which fails on the default shallow clone.</li>
-      <li><strong><code>origin/${{ github.base_ref }}</code></strong> is the pull request's target branch, so the same file works for PRs into <code>main</code>, <code>develop</code> or a release branch.</li>
+      <li><strong><code>"origin/$GITHUB_BASE_REF"</code></strong> is the pull request's target branch, so the same file works for PRs into <code>main</code>, <code>develop</code> or a release branch. From 0.6.0 it's also the default when you leave <code>--compare-branch</code> out. It is read from the environment variable, in quotes, rather than written as <code>${{ github.base_ref }}</code>, which GitHub would paste into the shell command as it is.</li>
       <li><strong><code>--fail-under 80</code></strong> makes the step exit with code 1 when less than 80% of the changed lines are covered, which fails the check on the pull request.</li>
-      <li><strong><code>--format markdown:diff-cover.md</code></strong> writes the report before the threshold check, so the summary step can show it even when the check fails. <code>if: always()</code> runs that step after a failure.</li>
+      <li><strong><code>github-annotations</code></strong> (from 0.6.0) marks the uncovered changed lines in the pull request's "Files changed" tab, and adds a notice on lines with an untaken branch. Use <code>github-annotations:error</code> to show them as errors.</li>
+      <li><strong><code>markdown:diff-cover.md</code></strong> writes the report before the threshold check, so the summary step can show it even when the check fails. <code>if: always()</code> runs that step after a failure.</li>
     </ul>
     <div class="callout">
       <p>To block merging, make the <code>diff-coverage</code> job a required status check in the branch protection rules (or ruleset) for your base branch.</p>
@@ -115,14 +116,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr comment ${{ github.event.pull_request.number }} --body-file diff-cover.md</code></pre>
-    <p>This adds a new comment on every push. Pull requests from forks get a read-only token, so the comment step fails there; the job summary still works.</p>
+    <p>This adds a new comment on every push. From 0.6.0 the Markdown report starts with a hidden <code>&lt;!-- diff-cover-js --&gt;</code> marker, so the step can update its earlier comment instead:</p>
+<pre><code>      - name: Comment on the pull request
+        if: always() &amp;&amp; hashFiles('diff-cover.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.body | startswith("&lt;!-- diff-cover-js --&gt;")) | .id' | head -n 1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@diff-cover.md
+          else
+            gh pr comment "$PR" --body-file diff-cover.md
+          fi</code></pre>
+    <p>Pull requests from forks get a read-only token, so the comment step fails there; the job summary and annotations still work.</p>
 
     <h2 id="artifacts">Keep the HTML and JSON reports</h2>
 <pre><code>      - name: Check coverage on changed lines
         run: >
           npx diff-cover-js
           --lcov coverage/lcov.info
-          --compare-branch origin/${{ github.base_ref }}
+          --compare-branch "origin/$GITHUB_BASE_REF"
           --fail-under 80
           --format markdown:diff-cover.md,html:reports/diff-cover.html,json:reports/diff-cover.json
 
@@ -135,6 +150,13 @@ jobs:
     <h2 id="troubleshooting">Troubleshooting</h2>
     <h3>"No merge base found between … and HEAD"</h3>
     <p>The checkout is shallow, so the common ancestor of your branch and the base branch wasn't fetched. Set <code>fetch-depth: 0</code> on <code>actions/checkout</code>, or run <code>git fetch --unshallow</code> before diff-cover-js.</p>
+    <p>Full history is slow in a large repository. In a <code>pull_request</code> workflow, <code>actions/checkout</code> checks out a merge commit whose first parent is the base branch, so two commits are enough:</p>
+<pre><code>      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      # ...
+      - run: npx diff-cover-js --lcov coverage/lcov.info --compare-branch HEAD^1 --diff-range-notation ..</code></pre>
+    <p>From 0.6.0, when a ref can't be found in a shallow clone, the error suggests these fixes.</p>
     <h3>Coverage looks too high, or a changed file is missing</h3>
     <p>Changed source files with no entry in <code>lcov.info</code> are left out of the total. diff-cover-js prints a warning that lists them, also with <code>--quiet</code>, and the Markdown report lists them under "Not in coverage data", so they show up in the job summary. The usual cause is that no test imports the file: set Jest's <a href="/diff-cover-js/jest/#untested-files"><code>collectCoverageFrom</code></a> or Vitest's <a href="/diff-cover-js/vitest/#untested-files"><code>coverage.include</code></a> so that every source file gets coverage data. Also check that its <code>SF:</code> path matches the path in the repository. From 0.4.0, lcov paths relative to a package folder are detected automatically, and a warning is printed when none of the lcov paths exists in the checkout; see <a href="/diff-cover-js/vitest/#workspaces">monorepos</a>.</p>
     <p>To count such files as uncovered instead, add <code>--strict</code>. It counts only source files: changed docs, JSON, lockfiles, styles and config files are skipped. If you run diff-cover-js once per package, add <code>--include 'packages/app/**'</code> so that changes to other packages don't count.</p>

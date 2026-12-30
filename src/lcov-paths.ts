@@ -80,7 +80,7 @@ export function findLcovRoot (
   const cwd = options.cwd ?? process.cwd();
   // Compare real paths: git reports the repo root with symlinks resolved, while a path typed by
   // the user (or os.tmpdir() on macOS) may go through a symlink.
-  const repoRoot = realPath(options.repoRoot ?? findRepoRoot());
+  const repoRoot = realPath(options.repoRoot ?? findRepoRoot(cwd));
 
   // Only directories inside the repo can hold files that appear in a git diff.
   const candidates: string[] = [];
@@ -144,7 +144,7 @@ export function resolveLcovPaths (
   options: ResolveLcovPathsOptions = {}
 ): Map<string, LcovFileCoverage> {
   const cwd = options.cwd ?? process.cwd();
-  const repoRoot = realPath(options.repoRoot ?? findRepoRoot());
+  const repoRoot = realPath(options.repoRoot ?? findRepoRoot(cwd));
   // Symlinks are resolved on both sides, so a root given through a symlink still lines up with
   // the repo root.
   const lcovRoot = options.lcovRoot !== undefined

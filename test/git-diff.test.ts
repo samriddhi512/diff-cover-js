@@ -4,7 +4,7 @@ import path from 'path';
 import { spawnSync } from 'child_process';
 import parseDiff from 'parse-diff';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { getGitDiff, GitDiffOptions, RangeNotation } from '../src/git-diff';
+import { getGitDiff, GitDiffOptions, parseDiffText, RangeNotation, unquoteGitPath } from '../src/git-diff';
 
 // ── Isolate git from the developer's global/system config ─────────────────────
 
@@ -341,7 +341,85 @@ describe('getGitDiff', () => {
     });
   });
 
+  describe("the user's git config", () => {
+    it('reports repo-root paths with diff.relative=true when run from a subdirectory', () => {
+      write(repo, 'pkg/src/x.ts', ['x1', 'x2']);
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-q', '-m', 'pkg');
+      git(repo, 'config', 'diff.relative', 'true');
+
+      const result: Summary = {};
+      for (const file of getGitDiff('main', '...', { cwd: path.join(repo, 'pkg') })) {
+        result[file.filePath] = [...file.addedLines].sort((x, y) => x - y);
+      }
+      // a.ts is outside pkg/: diff.relative would have left it out and named the other file src/x.ts.
+      expect(result).toEqual({ 'a.ts': [3], 'pkg/src/x.ts': [1, 2] });
+    });
+
+    it('keeps the a/ b/ prefixes with diff.srcPrefix and diff.dstPrefix set', () => {
+      git(repo, 'config', 'diff.srcPrefix', 'SRC/');
+      git(repo, 'config', 'diff.dstPrefix', 'DST/');
+      expect(diff(repo)).toEqual({ 'a.ts': [3] });
+    });
+
+    it('maps line numbers correctly with diff.interHunkContext set', () => {
+      // Committed: c1 at line 3. Unstaged: edits two lines around it, close enough for
+      // interHunkContext to join them into one hunk that would swallow line 3.
+      git(repo, 'config', 'diff.interHunkContext', '10');
+      write(repo, 'a.ts', ['L1', 'U2', 'c1', 'L3', 'U4', ...BASE_A.slice(4)]);
+      expect(diff(repo, { ignoreUnstaged: true })).toEqual({ 'a.ts': [3] });
+    });
+  });
+
+  // Windows doesn't allow " or \ in file names.
+  describe.skipIf(process.platform === 'win32')('file names that git quotes', () => {
+    it('are decoded', () => {
+      write(repo, 'qu"ote.ts', ['q']);
+      write(repo, 'back\\slash.ts', ['b']);
+      write(repo, 'tab\tname.ts', ['t']);
+      write(repo, 'ünï 😀.ts', ['u']);
+      git(repo, 'add', '-A');
+      git(repo, 'commit', '-q', '-m', 'odd names');
+
+      expect(diff(repo)).toEqual({
+        'a.ts': [3],
+        'qu"ote.ts': [1],
+        'back\\slash.ts': [1],
+        'tab\tname.ts': [1],
+        'ünï 😀.ts': [1],
+      });
+    });
+  });
+
+  describe('ignoreWhitespace', () => {
+    it('leaves out lines that were only re-indented', () => {
+      // Wrapping L4..L6 in a block re-indents them; only the two new lines are real changes.
+      write(repo, 'a.ts', ['L1', 'L2', 'c1', 'L3', 'if (x) {', '  L4', '  L5', '  L6', '}', ...BASE_A.slice(6)]);
+      git(repo, 'commit', '-q', '-am', 'wrap');
+
+      expect(diff(repo)).toEqual({ 'a.ts': [3, 5, 6, 7, 8, 9] });
+      expect(diff(repo, { ignoreWhitespace: true })).toEqual({ 'a.ts': [3, 5, 9] });
+    });
+
+    it('still maps line numbers through unstaged edits', () => {
+      write(repo, 'a.ts', ['L1', 'L2', 'c1', '  L3', ...BASE_A.slice(3)]);
+      git(repo, 'commit', '-q', '-am', 're-indent L3');
+      // Unstaged: a new line at the top moves everything down by one.
+      write(repo, 'a.ts', ['top', 'L1', 'L2', 'c1', '  L3', ...BASE_A.slice(3)]);
+
+      expect(diff(repo, { ignoreUnstaged: true, ignoreWhitespace: true })).toEqual({ 'a.ts': [4] });
+      expect(diff(repo, { ignoreUnstaged: true })).toEqual({ 'a.ts': [4, 5] });
+    });
+  });
+
   describe('errors', () => {
+    it('suggests fetch-depth when a ref is missing in a shallow clone', () => {
+      const clone = path.join(tmpRoot, `shallow-ref-${counter++}`);
+      git(tmpRoot, 'clone', '-q', '--depth', '1', '--branch', 'feature', `file://${repo}`, clone);
+
+      expect(() => diff(clone, {}, '...', 'origin/main')).toThrow(/Could not resolve "origin\/main"[\s\S]*shallow clone[\s\S]*fetch-depth/);
+    });
+
     it("shows git's own error when git itself fails, not a fetch hint", () => {
       const notARepo = path.join(tmpRoot, `not-a-repo-${counter++}`);
       fs.mkdirSync(notARepo);
@@ -393,5 +471,57 @@ describe('getGitDiff', () => {
     it('rejects an invalid range notation', () => {
       expect(() => diff(repo, {}, '.' as RangeNotation)).toThrow(/Invalid diff range notation/);
     });
+  });
+});
+
+describe('parseDiffText', () => {
+  const diffText = [
+    'diff --git a/src/a.ts b/src/a.ts',
+    'index 1111111..2222222 100644',
+    '--- a/src/a.ts',
+    '+++ b/src/a.ts',
+    '@@ -1,3 +1,4 @@',
+    ' keep',
+    '+added two',
+    ' keep',
+    '-removed',
+    '+added four',
+    'diff --git a/src/gone.ts b/src/gone.ts',
+    'deleted file mode 100644',
+    '--- a/src/gone.ts',
+    '+++ /dev/null',
+    '@@ -1 +0,0 @@',
+    '-bye',
+    'diff --git "a/src/qu\\"ote.ts" "b/src/qu\\"ote.ts"',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ "b/src/qu\\"ote.ts"',
+    '@@ -0,0 +1 @@',
+    '+q',
+    '',
+  ].join('\n');
+
+  it('reads added lines on the new side, with context lines, and skips deleted files', () => {
+    const files = parseDiffText(diffText);
+    expect(files.map(f => [f.filePath, [...f.addedLines]])).toEqual([
+      ['src/a.ts', [2, 4]],
+      ['src/qu"ote.ts', [1]],
+    ]);
+  });
+
+  it('reads a diff saved with CRLF line endings', () => {
+    expect(parseDiffText(diffText.replace(/\n/g, '\r\n')).map(f => f.filePath)).toEqual(['src/a.ts', 'src/qu"ote.ts']);
+  });
+});
+
+describe('unquoteGitPath', () => {
+  it('decodes C escapes and octal UTF-8 bytes', () => {
+    expect(unquoteGitPath('qu\\"ote\\\\x\\ty')).toBe('qu"ote\\x\ty');
+    expect(unquoteGitPath('\\303\\274ber.ts')).toBe('über.ts');
+  });
+
+  it('returns a path without a backslash as it is, emoji included', () => {
+    expect(unquoteGitPath('src/😀 ü.ts')).toBe('src/😀 ü.ts');
+    expect(unquoteGitPath('😀\\"x')).toBe('😀"x');
   });
 });

@@ -1,10 +1,11 @@
 # diff-cover-js
 
-> diff-cover-js is a Node.js CLI and library that reports test coverage only on the lines changed in a git diff or pull request (diff coverage, also called patch coverage). It reads lcov reports from Jest, Vitest, nyc/Istanbul and c8, reports line and branch coverage for the changed lines, and can fail CI with --fail-under. It is a Node.js alternative to Python diff-cover and is a different project from the "diff-cover" npm package.
+> diff-cover-js is a Node.js CLI and library that reports test coverage only on the lines changed in a git diff or pull request (diff coverage, also called patch coverage). It reads lcov reports from Jest, Vitest, nyc/Istanbul and c8, reports line and branch coverage for the changed lines, and can fail CI with --fail-under and --fail-under-branch. It reads several lcov files in one run (monorepos), writes console, HTML, JSON, Markdown and GitHub Actions annotations, and can read a saved diff with --diff-file. It is a Node.js alternative to Python diff-cover and is a different project from the "diff-cover" npm package.
 
 Install: `npm install --save-dev diff-cover-js`
 Run: `npx diff-cover-js --lcov coverage/lcov.info --compare-branch origin/main --fail-under 80`
-Requirements: Node.js >= 16, an lcov.info file, a git repository with the base branch available locally.
+Requirements: Node.js >= 18, an lcov.info file, a git repository with the base branch available locally.
+Upgrading from 0.5.0: 0.6.0 also counts lines that have only a function or branch record (Istanbul output from Jest and Vitest); `--legacy-line-counting` counts lines as 0.5.0 did. The changelog lists every change that can affect a result or exit code.
 License: MIT
 
 ## Docs
