@@ -257,13 +257,16 @@ describe('floorPercent', () => {
     expect(floorPercent(57, 100)).toBe(57);
     expect(floorPercent(29, 50)).toBe(58);
     expect(floorPercent(799, 1000)).toBe(79);
+    // One expect at the end: half a million expect() calls take over 5 s on a slow CI runner.
+    const wrong: string[] = [];
     for (let total = 1; total <= 1000; total++) {
       for (let covered = 0; covered <= total; covered++) {
         const percent = floorPercent(covered, total);
         // Integer check: percent is the largest whole number with percent * total <= covered * 100.
-        expect(percent * total <= covered * 100 && (percent + 1) * total > covered * 100).toBe(true);
+        if (!(percent * total <= covered * 100 && (percent + 1) * total > covered * 100)) wrong.push(`${covered}/${total}`);
       }
     }
+    expect(wrong).toEqual([]);
   });
 
   it('is what the reports show', () => {
@@ -282,13 +285,15 @@ describe('meetsThreshold', () => {
     // 64.4 * 250 is 16100.000000000002.
     expect(meetsThreshold(161, 250, 64.4)).toBe(true);
     expect(meetsThreshold(160, 250, 64.4)).toBe(false);
+    const notMet: string[] = [];
     for (let total = 1; total <= 1000; total++) {
       for (let covered = 0; covered <= total; covered++) {
         // A threshold of exactly covered / total, to one decimal, is met.
         if ((covered * 1000) % total !== 0) continue;
-        expect(meetsThreshold(covered, total, Number(((covered * 100) / total).toFixed(1)))).toBe(true);
+        if (!meetsThreshold(covered, total, Number(((covered * 100) / total).toFixed(1)))) notMet.push(`${covered}/${total}`);
       }
     }
+    expect(notMet).toEqual([]);
   });
 
   it('compares the exact ratio, not the rounded-down percentage', () => {
