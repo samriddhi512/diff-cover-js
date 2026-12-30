@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { spawnSync } from 'child_process';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 // Each test starts a node process running the CLI from source.
 vi.setConfig({ testTimeout: 30_000 });
@@ -14,7 +14,13 @@ function touch (file: string, content = ''): void {
 
 // ── CLI, end to end ───────────────────────────────────────────────────────────
 
+// The tests here run git (and the CLI) with spawnSync, which blocks Vitest's worker. Without a
+// break between tests, a file that runs longer than a minute (git-diff and CLI tests on Windows CI)
+// fails with "[vitest-worker]: Timeout calling onTaskUpdate" although every test passed.
+const yieldToWorker = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
 describe('CLI in a monorepo package', () => {
+  afterEach(yieldToWorker);
   const projectRoot = path.resolve(__dirname, '..');
   const cliPath = path.join(projectRoot, 'src', 'cli.ts');
   const tsNodeRegister = path.join(projectRoot, 'node_modules', 'ts-node', 'register', 'transpile-only.js');

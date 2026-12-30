@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { spawnSync } from 'child_process';
 import parseDiff from 'parse-diff';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { getGitDiff, GitDiffOptions, parseDiffText, RangeNotation, unquoteGitPath } from '../src/git-diff';
 
 // ── Isolate git from the developer's global/system config ─────────────────────
@@ -122,7 +122,13 @@ function legacyDiff (repo: string, ref: string, notation: RangeNotation): Summar
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+// The tests here run git (and the CLI) with spawnSync, which blocks Vitest's worker. Without a
+// break between tests, a file that runs longer than a minute (git-diff and CLI tests on Windows CI)
+// fails with "[vitest-worker]: Timeout calling onTaskUpdate" although every test passed.
+const yieldToWorker = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
 describe('getGitDiff', () => {
+  afterEach(yieldToWorker);
   let repo: string;
 
   beforeEach(() => {
